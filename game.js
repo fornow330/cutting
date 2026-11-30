@@ -2139,6 +2139,15 @@ function rollShop(){
 
 function renderShop(){
   document.getElementById('shopCoins').textContent = fmt(coinNow());
+  /* 价格随购买次数和重抽次数上浮，但不告诉玩家就会觉得"怎么越来越贵" */
+  var stEl = document.getElementById('shopTip');
+  if (stEl){
+    var nb = (G && G.shopBuys) || 0, nr = (G && G.shopRolls) || 0;
+    stEl.textContent = (nb || nr)
+      ? (EN_LANG ? ('Bought ' + nb + ' · rerolled ' + nr + ' · next price +' + Math.round(26 * (nb ? 1 : 0) + 12 * (nr ? 1 : 0)) + '%')
+                 : ('本局已买 ' + nb + ' 件 · 重抽 ' + nr + ' 次 · 下次价格上浮 ' + Math.round(26 * (nb ? 1 : 0) + 12 * (nr ? 1 : 0)) + '%'))
+      : (EN_LANG ? 'First buy at base price' : '首次购买按基础价');
+  }
   var html = '';
   for (var i=0;i<shopItems.length;i++){
     var s2 = shopItems[i], d = s2.def;
@@ -4492,6 +4501,11 @@ function hint(text, ms){
   var el = document.getElementById('hint');
   el.textContent = text;
   el.classList.remove('off', 'hide');
+  /* 提示条压在视野里挡走位，长提示又常常看完了还在：点一下就能立刻关掉 */
+  if (!el._b){
+    el._b = 1;
+    el.addEventListener('click', function(){ el.classList.add('off'); clearTimeout(hintTimer); });
+  }
   clearTimeout(hintTimer);
   hintTimer = setTimeout(function(){ el.classList.add('off'); }, ms || 6000);
 }
@@ -4651,7 +4665,15 @@ function renderBuild(){
   for (var eid in G.evoDone){ if (G.evoDone[eid]){ for (var j=0;j<EVO.length;j++) if (EVO[j].id === eid) evos.push(EVO[j].name); } }
   for (var sk in G.schoolDone){ if (G.schoolDone[sk] && SCHOOLS[sk]) schs.push(SCHOOLS[sk].title); }
   var mods = [];
-  for (var k=0;k<G.mods.length;k++) mods.push(G.mods[k].name);
+  for (var k=0;k<G.mods.length;k++){
+    /* 暂停页原来只列异变名字，看不出这一条是帮自己还是坑自己；用图鉴同款色条标出来 */
+    var mk = G.mods[k], kind = '';
+    for (var mq=0; mq<MODS.length; mq++) if (MODS[mq].id === mk.id){ kind = MODS[mq].k; break; }
+    var bar = kind === 'up' ? '<i style="color:#7fb3a0;font-style:normal">▎</i>'
+            : (kind === 'down' ? '<i style="color:#e0796a;font-style:normal">▎</i>'
+            : (kind === 'mix' ? '<i style="color:#c8a24e;font-style:normal">▎</i>' : ''));
+    mods.push(bar + mk.name);
+  }
   function row(title, arr, col){
     if (!arr.length) return '';
     return '<div class="row"><div class="info"><h4 style="color:' + col + '">' + title + '</h4><p>' + arr.join(' · ') + '</p></div></div>';
@@ -4688,13 +4710,23 @@ function renderBuild(){
    row   —— 左标题右数值（战绩流水、首领图鉴）
    codex —— 网格卡（敌人、异变、升级、进化）
    ach   —— 成就行（含已达成标记） */
+/* 中文界面里也允许按英文名搜卡：名字从 enPack 取，不覆盖当前数据 */
+function enName(kind, id){
+  try { if (!EN_DATA) ensureEN(); } catch(e){ return ''; }
+  var t = EN_DATA && EN_DATA[kind];
+  if (!t) return '';
+  var d = t[id];
+  if (!d) return '';
+  return Array.isArray(d) ? (d[0] || '') : String(d);
+}
+
 function cardHTML(kind, t, p, o){
   o = o || {};
   var h4 = '<h4' + (o.col ? ' style="color:' + o.col + '"' : '') + '>' + t + '</h4><p>' + p + '</p>';
   if (kind === 'ach') return '<div class="ach' + (o.done ? ' done' : '') + '"><span class="dot"></span><div>' + h4 + '</div></div>';
   if (kind === 'codex'){
     var st = (o.style ? o.style : '') + (o.accent ? (o.style ? ';' : '') + 'border-left:3px solid ' + o.accent : '');
-    return '<div class="codexCard"' + (o.data || '') + (o.zh ? ' data-zh="' + o.zh + '"' : '') + (st ? ' style="' + st + '"' : '') + '>' + h4 + '</div>';
+    return '<div class="codexCard"' + (o.data || '') + (o.zh ? ' data-zh="' + o.zh + '"' : '') + (o.en ? ' data-en="' + o.en + '"' : '') + (st ? ' style="' + st + '"' : '') + '>' + h4 + '</div>';
   }
   return '<div class="row"><div class="info">' + h4 + '</div>' + (o.right ? '<div class="price">' + o.right + '</div>' : '') + '</div>';
 }
@@ -4746,11 +4778,17 @@ function filterCodex(){
   var qin = document.getElementById('codexQ');
   if (!qin) return;
   var q = (qin.value || '').trim().toLowerCase();
+  /* 空格当"与"：输入"雾 潮"或"heavy armor"都能筛，比一整串更宽容 */
+  var terms = q ? q.split(/\s+/).filter(Boolean) : [];
   var cards = document.querySelectorAll('#scrCodex .codexCard, #scrCodex .ach, #scrCodex .row');
   var hit = 0, hitAll = 0, firstPane = null;
   for (var i=0;i<cards.length;i++){
-    var hay = (cards[i].textContent + ' ' + (cards[i].getAttribute('data-zh') || '')).toLowerCase();
-    var on = !q || hay.indexOf(q) >= 0;
+    var hay = (cards[i].textContent + ' ' + (cards[i].getAttribute('data-zh') || '') + ' ' + (cards[i].getAttribute('data-en') || '')).toLowerCase();
+    var on = !q;
+    if (!on){
+      on = true;
+      for (var wi=0; wi<terms.length; wi++) if (hay.indexOf(terms[wi]) < 0){ on = false; break; }
+    }
     cards[i].style.display = on ? '' : 'none';
     /* 只数当前页签里的卡，否则切到异变页签时会报出怪物的命中数 */
     if (on){
@@ -4814,11 +4852,13 @@ function renderCodex(){
                 : ('生命 ' + d.hp + ' · 伤害 ' + d.dmg + ' · 移速 ' + d.spd + (d.shoot ? ' · 远程' : ''));
     var kl = EN_LANG ? ('Killed ' + (mkv ? fmt(mkv) : '0')) : ('已击杀 ' + (mkv ? fmt(mkv) : '0') + ' 只');
     html += cardHTML('codex', nm, st + '<br>' + kl,
-      {col: d.col, data: ' data-mon="' + ekeys[i] + '"', style: 'cursor:pointer', zh: MON_NAME[ekeys[i]] || ''});
+      {col: d.col, data: ' data-mon="' + ekeys[i] + '"', style: 'cursor:pointer', zh: MON_NAME[ekeys[i]] || '',
+       en: enName('edef', ekeys[i])});
   }
   for (var k=0;k<BDEF.length;k++){
     var b = BDEF[k];
-    html += cardHTML('codex', (EN_LANG ? 'Boss · ' : '首领·') + b.name, b.desc, {col: b.col, zh: b._zh || b.name});
+    html += cardHTML('codex', (EN_LANG ? 'Boss · ' : '首领·') + b.name, b.desc, {col: b.col, zh: b._zh || b.name,
+      en: enName('bdef', b.key)});
   }
   html += '</div>';
   document.getElementById('codexList').innerHTML = html;
@@ -4845,7 +4885,9 @@ function renderCodex(){
                                   : ('　遭遇 ' + seen + ' 次 · 最高第 ' + (S.modBest[md.id] || 0) + ' 波')) : '';
     var card = cardHTML('codex', md.name, md.tip + seenTxt,
       {col: seen ? P.ink : 'rgba(234,255,248,.5)',
-       accent: md.k === 'up' ? '#7fb3a0' : (md.k === 'down' ? '#e0796a' : '#c8a24e'), zh: md._zh || md.name});
+       accent: md.k === 'up' ? '#7fb3a0' : (md.k === 'down' ? '#e0796a' : '#c8a24e'), zh: md._zh || md.name,
+       en: enName('mods', md.id),
+       data: ' data-modcard="' + md.id + '"', style: 'cursor:pointer'});
     if (seen) modA.push(card); else modB.push(card);
   }
   mh += '<p class="sub" style="font-size:11px;margin:8px 0 0">' + (EN_LANG
@@ -4862,7 +4904,28 @@ function renderCodex(){
       + '<div class="codexGrid">' + modB.join('') + '</div>';
   }
   var mbox = document.getElementById('modList');
-  if (mbox) mbox.innerHTML = mh;
+  if (mbox){
+    mbox.innerHTML = mh;
+    if (!mbox._b){
+      mbox._b = 1;
+      /* 异变卡点一下给出完整信息（类型 + 遭遇次数），省得只看到一个名字 */
+      mbox.addEventListener('click', function(ev){
+        var t = ev.target.closest ? ev.target.closest('[data-modcard]') : null;
+        if (!t) return;
+        var id = t.getAttribute('data-modcard');
+        for (var mz2=0; mz2<MODS.length; mz2++){
+          if (MODS[mz2].id !== id) continue;
+          var md2 = MODS[mz2];
+          var seen2 = S.modSeen[id] || 0, best2 = S.modBest[id] || 0;
+          var kindTxt = md2.k === 'up' ? (EN_LANG ? 'Helps you' : '有利')
+                      : (md2.k === 'down' ? (EN_LANG ? 'Hurts you' : '不利')
+                      : (EN_LANG ? 'Mixed' : '双刃'));
+          toast(kindTxt + (EN_LANG ? ' · seen ' + seen2 + ' · best wave ' + best2 : ' · 遭遇 ' + seen2 + ' 次 · 最高第 ' + best2 + ' 波'));
+          break;
+        }
+      });
+    }
+  }
 
   var bh = cardHTML('row', EN_LANG ? 'Boss Codex' : '首领图鉴', EN_LANG ? 'Kills and fastest kill time' : '击杀次数与最快击杀时间', {col: '#e8c87c'});
   for (var bi=0; bi<BDEF.length; bi++){
@@ -4885,7 +4948,8 @@ function renderCodex(){
     ph += cardHTML('codex', u.name + (lk ? ' <span style="color:#c8a24e;font-size:10.5px;font-weight:400">' + (EN_LANG ? 'LOCKED' : '已锁') + '</span>' : ''),
       (un ? (EN_LANG ? ('Picked ' + un) : ('选取 ' + un + ' 次')) : (EN_LANG ? 'Never picked' : '未选过'))
       + (u.max ? (EN_LANG ? (' · max ' + u.max) : (' · 上限 ' + u.max)) : ''),
-      {data: ' data-lockupg="' + u.id + '"', style: 'cursor:pointer' + (lk ? ';opacity:.55' : ''), zh: u._zh || u.name});
+      {data: ' data-lockupg="' + u.id + '"', style: 'cursor:pointer' + (lk ? ';opacity:.55' : ''), zh: u._zh || u.name,
+       en: enName('upg', u.id)});
   }
   for (var ej=0; ej<EVO.length; ej++){
     var ev2 = EVO[ej], done2 = (G && G.evoDone) ? !!G.evoDone[ev2.id] : false;
@@ -4896,7 +4960,7 @@ function renderCodex(){
       needTxt.push(nmn + '×' + ev2.req);
     }
     ph += cardHTML('codex', (EN_LANG ? 'Evolved · ' : '进化 · ') + ev2.name, needTxt.join(' + '),
-      {zh: ev2._zh || ev2.name},
+      {zh: ev2._zh || ev2.name, en: enName('evo', ev2.id)},
       {col: '#e8c87c', style: done2 ? '' : 'opacity:.55'});
   }
   ph += '</div>';
@@ -5027,6 +5091,13 @@ var fpsTick = setInterval(function(){
       + ' · 敌人 ' + (G && G.enemies ? G.enemies.length : 0)
       + ' · 弹幕 ' + (G && G.ebullets ? G.ebullets.length : 0)
       + ' · 精灵 ' + _sprC.size + '/96 · 绘制 ' + _diN + ' · 缓存 ' + sprMem()
+      + (function(){
+          /* 画布实际像素 vs 逻辑像素：降档到底降了多少倍率，一眼能看出来 */
+          var c = document.querySelector('canvas');
+          if (!c) return '';
+          var r = c.width / Math.max(1, (window.innerWidth || 1));
+          return ' · 画布 ' + c.width + '×' + c.height + ' · 倍率 ' + r.toFixed(2);
+        })()
       + ' · ' + q + (G && G.slowNote ? (' · ' + G.slowNote) : '');
   } else {
     el.textContent = 'FPS ' + Math.round(G && G.fps ? G.fps : 0) + ' · 画质 ' + q;
@@ -5605,6 +5676,64 @@ function gameOver(){
       + '　最高连杀 ' + (G.comboBest || G.comboK || 0)
       + (G.dpsPeak ? ('　峰值 DPS ' + fmt(Math.round(G.dpsPeak))) : ''));
   bld.textContent = btxt;
+
+  /* 异变构成统计：这局被几条异变拖累、又吃了几条红利，结算页应该一句话说清 */
+  var msEl = document.getElementById('overModStat');
+  if (!msEl){
+    msEl = document.createElement('p');
+    msEl.id = 'overModStat';
+    msEl.className = 'sub';
+    msEl.style.cssText = 'margin:3px 0 0;font-size:11px;line-height:1.5;opacity:.8';
+    if (bld.parentNode) bld.parentNode.insertBefore(msEl, bld.nextSibling);
+  }
+  var mU = 0, mD = 0, mM = 0, mTot = (G.mods || []).length;
+  for (var mu=0; mu<mTot; mu++){
+    var mkk = null, mid = G.mods[mu] && G.mods[mu].id;
+    for (var mv=0; mv<MODS.length; mv++) if (MODS[mv].id === mid){ mkk = MODS[mv].k; break; }
+    if (mkk === 'up') mU++; else if (mkk === 'down') mD++; else if (mkk === 'mix') mM++;
+  }
+  if (mTot){
+    msEl.style.display = '';
+    msEl.innerHTML = EN_LANG
+      ? ('Mutations ' + mTot + ' · <i style="color:#7fb3a0;font-style:normal">▎</i>' + mU + ' helpful　<i style="color:#e0796a;font-style:normal">▎</i>' + mD + ' harmful　<i style="color:#c8a24e;font-style:normal">▎</i>' + mM + ' mixed')
+      : ('异变 ' + mTot + ' 条 · <i style="color:#7fb3a0;font-style:normal">▎</i>有利 ' + mU + '　<i style="color:#e0796a;font-style:normal">▎</i>不利 ' + mD + '　<i style="color:#c8a24e;font-style:normal">▎</i>双刃 ' + mM);
+  } else msEl.style.display = 'none';
+
+  /* 本局到底捡了哪些强化：原来只有一行"进化/质变"摘要，想复盘得回暂停页。
+     这里给一份明细，默认折叠成一行，点开列出 名×层 与进化/质变。 */
+  var pkEl = document.getElementById('overPicks');
+  if (!pkEl){
+    pkEl = document.createElement('p');
+    pkEl.id = 'overPicks';
+    pkEl.className = 'sub';
+    pkEl.style.cssText = 'margin:4px 0 0;font-size:11px;line-height:1.6;opacity:.8;cursor:pointer';
+    if (bld.parentNode) bld.parentNode.insertBefore(pkEl, bld.nextSibling);
+  }
+  var takeList = [], takeN = 0;
+  for (var tk in (G.stacks || {})){
+    var tv = G.stacks[tk];
+    if (!(tv > 0)) continue;
+    var tn = tk;
+    for (var tq=0; tq<UPG.length; tq++) if (UPG[tq].id === tk){ tn = UPG[tq].name; break; }
+    takeList.push(tn + ' ×' + tv); takeN++;
+  }
+  pkEl._open = pkEl._open === true;
+  pkEl._data = takeList.join(' · ');
+  pkEl._extra = (evoN.length ? ((EN_LANG ? 'Evolved: ' : '进化：') + evoN.join(' / ')) : '')
+              + (schN.length ? ((EN_LANG ? '  Ascended: ' : '  质变：') + schN.join(' / ')) : '');
+  if (takeN || pkEl._extra){
+    pkEl.style.display = '';
+    var head = EN_LANG ? ('Upgrades taken · ' + takeN) : ('本局拾取 · ' + takeN + ' 张');
+    pkEl.textContent = pkEl._open ? (pkEl._data + (pkEl._extra ? '　|　' + pkEl._extra : '')) : (head + (EN_LANG ? ' (tap)' : '（点开看）'));
+    if (!pkEl._b){
+      pkEl._b = 1;
+      pkEl.addEventListener('click', function(){
+        pkEl._open = !pkEl._open;
+        var h2 = EN_LANG ? ('Upgrades taken · ' + takeN) : ('本局拾取 · ' + takeN + ' 张');
+        pkEl.textContent = pkEl._open ? (pkEl._data + (pkEl._extra ? '　|　' + pkEl._extra : '')) : (h2 + (EN_LANG ? ' (tap)' : '（点开看）'));
+      });
+    }
+  } else pkEl.style.display = 'none';
 
   var box = document.getElementById('reviveBox');
   if (G.canRevive && !G.revived){
