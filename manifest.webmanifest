@@ -1,6 +1,7 @@
 {
-  "name": "怪潮幸存者",
-  "short_name": "怪潮",
+  "description": "怪潮幸存者 Horde Tide：单文件网页割草塔防，自动开火、无限波次、局外成长。",
+  "name": "怪潮幸存者 · Horde Tide",
+  "short_name": "怪潮 Tide",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
