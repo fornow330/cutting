@@ -1807,6 +1807,7 @@ function waveStart(){
   G.wdmg = 0; G.wtaken = 0;
   G.wk0 = (G.kills || 0);   /* 每波击杀的起点：结算页要按波拆开看 */
   G.wave++;
+  G.gatePending = 0;   /* 上一波满员没挤进来的守关作废，归本波重新排队 */
   G.breathe = (G.wave >= 20 && G.wave % 5 === 0);
   if (G.breathe) toast('喘息波：怪物变少，掉落翻倍');
   var thIdx = Math.floor((G.wave - 1) / 10) % THEME.length;
@@ -2079,6 +2080,18 @@ function resumeRun(){
   /* 这四个是"id → 次数/标记"的字典，被写坏成数组或字符串时直接当对象用会在严格模式下抛 TypeError */
   G.stacks = cpObj(cp.stacks) || {}; G.evoDone = cpObj(cp.evoDone) || {};
   G.school = cpObj(cp.school) || {}; G.schoolDone = cpObj(cp.schoolDone) || {};
+  /* 层数/学派次数必须是数字：手改成 "2" 后 chooseUpgrade 的 +1 会变成字符串拼接，
+     下一级再拿它和 max/进化门槛比较就可能永久卡在错误层数 */
+  for (var stk in G.stacks){
+    var stv = cpNum(G.stacks[stk], 0, 0, 99);
+    if (stv > 0) G.stacks[stk] = Math.round(stv); else delete G.stacks[stk];
+  }
+  for (var sck in G.school){
+    var scv = cpNum(G.school[sck], 0, 0, 99);
+    if (scv > 0) G.school[sck] = Math.round(scv); else delete G.school[sck];
+  }
+  for (var edk in G.evoDone) G.evoDone[edk] = !!G.evoDone[edk];
+  for (var sdk in G.schoolDone) G.schoolDone[sdk] = !!G.schoolDone[sdk];
   G.mods = (Array.isArray(cp.mods) ? cp.mods : []).map(function(m){
     /* 存档里的 mods 可能被写坏（null / 字符串 / 不存在的 id）：这里读 m.st 会直接抛，
        而整段在一个 try 里，抛出去等于整局异变信息全丢 */
@@ -2403,6 +2416,9 @@ function applyModifier(m){
   if (!G.daily && !G.practice && !G.resuming) S.modSeen[m.id] = (S.modSeen[m.id] || 0) + 1;
   var inst = {id:m.id, name:m.name, tip:m.tip, st:{}};
   G.mods.push(inst);
+  /* 异变名单/最坑缓存的键只用了"条数+末条 id"：换波后可能条数与末条都相同，
+     却换了前面的条目，必须作废，否则 HUD 会继续显示上一波的旧名字 */
+  G._mnC = null; G._wmC = null;
   if (m.id === 'storm'){
     inst.st.rateMul = 1.4; inst.st.rngMul = 0.7;
     p.rate *= 1.4; p.rng *= 0.7;
@@ -2505,6 +2521,7 @@ function endModifiers(){
     }
   }
   G.mods = []; G.modState = {};
+  G._mnC = null; G._wmC = null;
   G.hunter = null; G.zone = null; G.hold = null; G.meteors = [];
 }
 
@@ -2970,6 +2987,8 @@ function buyAllShop(maxN){
   }
   renderShop();
   if (!done){ toast(EN_LANG ? 'Not enough Gold' : '金币不足'); return; }
+  /* 单件购买每次都会落档，一键全买却只在关店时存：买完立刻关页/切后台会回滚金币和商品 */
+  try{ saveCheckpoint(); }catch(e){}
   toast(EN_LANG ? ('Bought ' + done + ' · spent ' + fmt(spent) + ' Gold') : ('已买 ' + done + ' 项 · 花费 ' + fmt(spent) + ' 金币'));
   sfx('coin');
 }
@@ -3228,8 +3247,12 @@ function drawSwords(){
 }
 
 function spawnGate(){
+  /* 同一波只允许一个守关：waveStart 与场上腾位后的补生成都会走这里 */
+  if (!G || G.gate || G.gateDoneWave === G.wave) return;
   var e = spawnEnemy('tank');
-  if (!e) return;
+  /* 满员时不能直接丢掉：第 20/30 波怪多，守关会整只消失；记下本波排队，腾位后补 */
+  if (!e){ G.gatePending = G.wave; return; }
+  G.gatePending = 0;
   e.gate = true; e.r = 34;
   e.hpMax = 900 * (1 + 0.34*Math.max(0, G.wave-10)) * 1.9 * Math.sqrt(G.diff.hpMul);
   e.hp = e.hpMax;
@@ -3497,6 +3520,8 @@ function updateSpawn(dt){
   }
   /* 上一波满员没挤进来的悬赏，空出位置就立刻补上 */
   if (G.bountyPending === G.wave && G.enemies.length < enemyCap()){ G.bountyPending = 0; spawnBounty(); }
+  /* 守关同理：第 10/20/30… 波满员时先排队，别让整只守关被 spawnEnemy 的 null 吞掉 */
+  if (G.gatePending === G.wave && G.enemies.length < enemyCap()) spawnGate();
   G.spawnT -= dt;
   if (G.spawnT <= 0 && G.enemies.length < enemyCap()){
     var areaK = Math.min(1.5, Math.sqrt((VW*VH) / (414*860)));
@@ -8992,7 +9017,9 @@ function bind(id, fn){
 
 bind('btnStart', function(){
   /* 商店锁定是"本局内记住想买的"，写进存档跨局生效会让以后每一局的补给站都被旧锁定占位 */
-  S.shopLock = {}; saveNow();
+  /* 开新局必须立刻废掉旧续局点：否则开局 6 秒内刷新/切后台，
+     beforeunload 之前内存里还是旧的 S.checkpoint，会被自动续局拉回上一局 */
+  S.shopLock = {}; S.checkpoint = null; saveNow();
   startRun(false);
 });
 bind('btnPractice', function(){ startPractice(); });
