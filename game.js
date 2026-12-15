@@ -436,7 +436,7 @@ var MODS = [
   {id:'hold',  name:'战线守护', tip:'守住中央发生器，离场 5 秒失守并扣 25% 生命', k:'mix'},
   {id:'storm', name:'静电风暴', tip:'射速 +40%、射程 -30%、弹道随机偏转', k:'mix'},
   {id:'reso',  name:'同系共鸣', tip:'某一系强化权重翻倍，质变只需 2 张', k:'up'},
-  {id:'twin',  name:'双生首领', tip:'两只弱化首领同时压场', k:'down'},
+  {id:'twin',  name:'双生首领', tip:'两只弱化小首领同时出现', k:'down'},
   {id:'bloodmoon', name:'血月', tip:'敌人伤害 +40%，金币 ×3', k:'mix'},
   {id:'swift', name:'疾行潮',  tip:'敌人移速 +35%，经验 ×1.6', k:'mix'},
   {id:'meteor',name:'陨石雨',  tip:'陨石连续砸落，命中范围敌人', k:'up'},
@@ -1170,7 +1170,8 @@ function newGame(){
     revived:false, canRevive:true,
     swords:0, swordDmg:false, swordCool:[0,0,0], swordBlock:0, gate:null, quest:null,
     training:false, escortT:0, meteorT2:0, comboBest:0,
-    bountyRef:null, bountyDone:0, expOver:0, bountyWave:0, bossWaveDone:0, questWave:0,
+    bountyRef:null, bountyDone:0, expOver:0, bountyWave:0, bountyPending:0, gatePending:0,
+    bossWaveDone:0, questWave:0, gateDoneWave:0,
     shopDoneWave:0
   };
 }
@@ -1799,7 +1800,9 @@ function waveStart(){
   /* endModifiers 会把异变清空，先把本波用过的异变名字留下来，给结算图的「崩盘波」追因 */
   G.lastWaveMods = (G.mods && G.mods.length) ? G.mods.map(function(m){ return m.name; }) : [];
   G.bountyRef = null;   /* 上一波的悬赏没打完就作废，不跨波累积 */
-  endModifiers();
+  /* 续局时 cp.mods 已经恢复到 G.mods（尚未结算属性），这里不能清零：
+     否则本波刷怪会按“无异变”生成，随后才补异变，首批怪永久少速度/血量/数量加成 */
+  if (!G.resuming) endModifiers();
   if (G.wdmg || G.wtaken){
     G.hist.push({w:Math.max(1, G.wave - 1), dps:Math.round((G.wdmg || 0) / G.waveLen), t:Math.round(G.wtaken || 0),
                  k:Math.max(0, (G.kills || 0) - (G.wk0 || 0)), mods:G.lastWaveMods});
@@ -1842,7 +1845,13 @@ function waveStart(){
   if (!G.resuming && G.wave >= 6 && !G.practice) pickModifiers();
   if (!G.resuming) saveCheckpoint();
   if (G.wave === 56) toast('活动区开始收缩，边界逼近');
-  if (!skipShopThisWave){ spawnWaveContent(); waveExtras(); }
+  /* skipShopThisWave 只该跳过“重新开商店”，不能连本波内容一起跳过：
+     商店关掉后的快照里没有小怪实体，跳过后刷新会得到一个空波。 */
+  spawnWaveContent(); waveExtras();
+  /* 本波内容生成后必须再存一次：waveStart 中间那次快照早于 boss/悬赏/守关/支线生成，
+     玩家在自动存档的 6 秒内刷新，会重跑一遍本波内容（首领回满、悬赏多一只）。
+     续局本身不覆盖，最后由 resumeRun 统一保存。 */
+  if (!G.resuming){ try{ saveCheckpoint(); }catch(e){} }
 }
 
 /* 悬赏 / 守关 / 支线是本波内容的一部分：补给波原来在 waveStart 里直接 openShop 后 return，
@@ -1902,7 +1911,10 @@ function saveCheckpoint(persist, force){
       swordDmg: !!G.swordDmg, swordBlock: G.swordBlock || 0,
       bountyDone: G.bountyDone || 0, expOver: G.expOver || 0,
       /* 本波一次性内容标记：不带档，续局会把悬赏/首领/支线重新发一遍 */
-      bountyWave: G.bountyWave || 0, bountyPending: G.bountyPending || 0, gatePending: G.gatePending || 0, bossWaveDone: G.bossWaveDone || 0, questWave: G.questWave || 0,
+      /* 悬赏实体不入档：刷新生效时把波次标记归零，让续局在 waveExtras 重新刷一只。
+         直接存当前波会让“本波已刷过”把新局里的悬赏整条跳过。 */
+      bountyWave: (G.bountyRef && !G.bountyRef.dead) ? 0 : (G.bountyWave || 0),
+      bountyPending: G.bountyPending || 0, gatePending: G.gatePending || 0, bossWaveDone: G.bossWaveDone || 0, questWave: G.questWave || 0,
       /* 一次性资源/累计价格必须入档，否则读档被刷新：saveUsed 护盾、shopBuys 单局涨价、comboCores 连杀星核、comboBest 最高连杀。 */
       saveUsed: !!G.saveUsed, shopBuys: G.shopBuys || 0, shopRolls: G.shopRolls || 0,
       comboCores: G.comboCores || 0, comboBest: G.comboBest || 0, waveHeal: G.waveHeal || 0,
@@ -2164,8 +2176,13 @@ function resumeRun(){
       G.enemies.push(rbe); G.boss = rbe; G.bossDef = rbdef;
     }
   }
-  /* 双生小首领：独立于主首领，按存档恢复，避免刷新后双生战直接少两只 */
+  /* 双生小首领：独立于主首领，按存档恢复，避免刷新后双生战直接少两只。
+     waveStart 在 resuming 时也会按异变重放 spawnTwinBosses，先清掉它新刷的那一对，
+     否则刷新一次会从 2 只变成 4 只。只有存档里带 minis 字段（v131+）才清，兼容旧档。 */
   var cpminis = Array.isArray(cp.minis) ? cp.minis : [];
+  if (Array.isArray(cp.minis) && G.resuming){
+    G.enemies = G.enemies.filter(function(e){ return !(e && e.mini); });
+  }
   for (var cmi=0; cmi<cpminis.length; cmi++){
     var cm0 = cpObj(cpminis[cmi]);
     if (!cm0 || typeof cm0.key !== 'string') continue;
@@ -2199,6 +2216,9 @@ function resumeRun(){
   /* 读档保留本波异变：waveStart 的 endModifiers 会整体撤掉异变，撒手会让战力掉回基线、守点/毒圈/猎手消失。这里按存档值重放并重建实体。 */
   var rmods = Array.isArray(cp.mods) ? cp.mods : [];
   if (rmods.length){
+    /* waveStart 在续局时保留了 G.mods（上面 endModifiers 跳过），这里先清空再按存档重建，
+       避免同一异变被 push 两次、属性乘两遍 */
+    G.mods = [];
     for (var rmi=0; rmi<rmods.length; rmi++){
       var rm0 = rmods[rmi];
       /* 存档里的 mods 可能被写坏（null / 字符串 / 不存在的 id）：直接读 .id 就会抛 */
@@ -2815,7 +2835,9 @@ function openShop(){
   /* 练习场只测输出：毒圈/猎手/迷雾会改变读数，甚至把假人旁边的玩家打死 */
   /* 续局时存档里的异变会被 resumeRun 原样重放，这里再掷一次就是凭空多两条异变
      （还会把随机到的 id 再记一遍 S.modSeen）。补给波续局只补存档状态，不再发新的 */
-  if (G.wave >= 6 && !G.practice && !G.resuming) pickModifiers();
+  /* waveStart 在进店前已经 pickModifiers 过一次；这里再掷会把 6/11/16… 波的异变翻倍。
+     只有直接从其他入口打开商店且当前没有异变时才补掷。 */
+  if (G.wave >= 6 && !G.practice && !G.resuming && !(G.mods && G.mods.length)) pickModifiers();
   if (G.wave === 56) toast('活动区开始收缩，边界逼近');
   G.state = 'shop';
   JOY.active = false; JOY.dx = 0; JOY.dy = 0;
@@ -7515,7 +7537,7 @@ function renderPicks(picks){
       + '<span class="idx">' + (c+1) + '</span>'
       + (c === bestIdx ? '<span class="rec">推荐</span>' : '')
       + '<div class="stack">' + stackTxt + '</div>'
-      + '<h3>' + (def.rare ? '<span class="rTag">稀有</span>' : '') + def.name + (c === bestIdx ? ' <span class="recTag">' + recTxt + '</span>' : '') + '</h3>'
+      + '<h3>' + (def.rare ? '<span class="rTag">' + (EN_LANG ? 'RARE' : '稀有') + '</span>' : '') + def.name + (c === bestIdx ? ' <span class="recTag">' + recTxt + '</span>' : '') + '</h3>'
       + '<p>' + def.desc + '</p>'
       + '</button>';
   }
@@ -8646,8 +8668,8 @@ function gameOver(){
   if (G.canRevive && !G.revived && !G.daily){
     box.classList.remove('used');
     document.getElementById('reviveDesc').textContent = EN_LANG
-      ? 'One revive left: restore half HP, clear nearby enemies and get brief invulnerability.'
-      : '本局还有 1 次复活机会：恢复一半生命，清空身边怪物并短暂无敌。';
+      ? 'One revive left: restore half HP, clear nearby regular enemies and get brief invulnerability.'
+      : '本局还有 1 次复活机会：恢复一半生命，清空身边普通怪物并短暂无敌。';
   } else {
     box.classList.add('used');
   }
@@ -8691,7 +8713,10 @@ function reviveRun(){
 
   for (var i=G.enemies.length-1;i>=0;i--){
     var e = G.enemies[i];
-    if (!e.boss && dist2(e.x,e.y,p.x,p.y) < 340*340){
+    /* 首领、双生小首领、悬赏、守关塔都是场上唯一/带状态的实体：复活时一并删掉
+       会留下 G.gate 指向一只已经不在数组里的塔，血条还在走、却永远打不到，
+       最后白送一次全场狂暴。只清普通怪，特殊实体保留。 */
+    if (!e.boss && !e.mini && !e.gate && !e.bounty && dist2(e.x,e.y,p.x,p.y) < 340*340){
       burst(e.x, e.y, e.col, 200, 8);
       G.enemies.splice(i,1);
     }
