@@ -433,7 +433,7 @@ var MODS = [
   {id:'elite', name:'精英潮',  tip:'只出精英与重甲，击杀额外星核', k:'mix'},
   {id:'hunter',name:'追猎者',  tip:'一只杀不死的猎手持续逼近', k:'down'},
   {id:'zone',  name:'收缩毒圈', tip:'安全区不断缩小，出界持续掉血', k:'down'},
-  {id:'hold',  name:'战线守护', tip:'守住中央发生器，离场超过 5 秒即失守', k:'mix'},
+  {id:'hold',  name:'战线守护', tip:'守住中央发生器，离场 5 秒失守并扣 25% 生命', k:'mix'},
   {id:'storm', name:'静电风暴', tip:'射速 +40%、射程 -30%、弹道随机偏转', k:'mix'},
   {id:'reso',  name:'同系共鸣', tip:'某一系强化权重翻倍，质变只需 2 张', k:'up'},
   {id:'twin',  name:'双生首领', tip:'两只弱化首领同时压场', k:'down'},
@@ -1170,7 +1170,8 @@ function newGame(){
     revived:false, canRevive:true,
     swords:0, swordDmg:false, swordCool:[0,0,0], swordBlock:0, gate:null, quest:null,
     training:false, escortT:0, meteorT2:0, comboBest:0,
-    bountyRef:null, bountyDone:0, expOver:0, bountyWave:0, bossWaveDone:0, questWave:0
+    bountyRef:null, bountyDone:0, expOver:0, bountyWave:0, bossWaveDone:0, questWave:0,
+    shopDoneWave:0
   };
 }
 
@@ -1807,7 +1808,8 @@ function waveStart(){
   G.wdmg = 0; G.wtaken = 0;
   G.wk0 = (G.kills || 0);   /* 每波击杀的起点：结算页要按波拆开看 */
   G.wave++;
-  G.gatePending = 0;   /* 上一波满员没挤进来的守关作废，归本波重新排队 */
+  /* 满员没挤进来的守关不能直接作废：改挂到当前波，腾出位置后由 waveExtras/updateSpawn 补生成 */
+  G.gatePending = G.gatePending ? G.wave : 0;
   G.breathe = (G.wave >= 20 && G.wave % 5 === 0);
   if (G.breathe) toast('喘息波：怪物变少，掉落翻倍');
   var thIdx = Math.floor((G.wave - 1) / 10) % THEME.length;
@@ -1818,7 +1820,8 @@ function waveStart(){
   }
   G.waveT = 0;
   G.player.hp = Math.min(G.player.hpMax, G.player.hp + G.player.hpMax*0.06);
-  if (G.wave > 1 && G.wave % 5 === 1) { openShop(); return; }
+  var skipShopThisWave = !!(G.resuming && G.shopDoneWave === G.wave);
+  if (G.wave > 1 && G.wave % 5 === 1 && !skipShopThisWave) { openShop(); return; }
   if (!S.tutorial && G.wave <= 3){
     /* 引导带进度，玩家知道还有几步就结束，不会以为是随机提示 */
     if (G.wave === 2) hint(EN_LANG ? 'Guide 2/3 · walk over teal crystals for XP, then pick a card'
@@ -1839,8 +1842,7 @@ function waveStart(){
   if (!G.resuming && G.wave >= 6 && !G.practice) pickModifiers();
   if (!G.resuming) saveCheckpoint();
   if (G.wave === 56) toast('活动区开始收缩，边界逼近');
-  spawnWaveContent();
-  waveExtras();
+  if (!skipShopThisWave){ spawnWaveContent(); waveExtras(); }
 }
 
 /* 悬赏 / 守关 / 支线是本波内容的一部分：补给波原来在 waveStart 里直接 openShop 后 return，
@@ -1850,6 +1852,7 @@ function waveExtras(){
   spawnBounty();
   /* 练习场也不是主线：第 20 波再刷一只带血条的守关塔、再弹周目收缩提示，纯属误导 */
   if (!G.training && !G.practice){
+    if (G.gatePending && !G.gate) spawnGate();
     if (G.wave % 10 === 0 && G.gateDoneWave !== G.wave) spawnGate();
     /* 支线原来挂在 wave%10==1（11/21/31…），可这些波全是补给波：waveStart 在 openShop 后
        直接 return，waveExtras 根本走不到，支线至今一次都没生成过。挪到 %10==2（12/22/32…）才有战斗可打 */
@@ -1910,6 +1913,8 @@ function saveCheckpoint(persist, force){
       /* 这三项以前没入档：重抽次数刷新回满、活动区半径刷新回满、商店商品刷新整组重掷（免费重刷） */
       rerolls: G.rerolls || 0, half: (typeof G.half === 'number' ? G.half : 1600),
       shopSwords: G.shopSwordsAtOpen || 0,
+      /* 该波补给站已经关过：续局不能再开一次白店，也不能重跑本波开场/悬赏 */
+      shopDoneWave: G.shopDoneWave || 0,
       shop: (G.state === 'shop' ? {wave: (typeof shopWave === 'number' ? shopWave : G.wave),
         list: shopItems.map(function(x){ return {id: x.def.id, price: x.price, sold: !!x.sold}; })} : null),
       /* 毒圈/猎手发生器/守点都是"场上一旦存在就持续生效"的实体，刷新重建等于原地复活一次 */
@@ -1971,6 +1976,12 @@ function resumeRun(){
   S.char = prevChar; S.diff = prevDiff;
   G.wave = cpNum(cp.wave, 1, 1, 2000) - 1;
   G.gateDoneWave = cpNum(cp.gateDoneWave, 0, 0, 2000);
+  G.shopDoneWave = cpNum(cp.shopDoneWave, 0, 0, 2000);
+  /* 旧版续局点没有 shopDoneWave：补给波且没有开着的商店，说明当时商店已经关了，补推断避免白开一次 */
+  if (!G.shopDoneWave){
+    var cpW0 = cpNum(cp.wave, 1, 1, 2000);
+    if (cpW0 % 5 === 1 && !cpObj(cp.shop)) G.shopDoneWave = cpW0;
+  }
   /* 超时的狂暴要跟着续局一起回来：否则刷新一下就白拿一次"取消惩罚" */
   G.enrageW = cpNum(cp.enrageW, 0, 0, 2000);
   G.time = cpNum(cp.time, 0, 0, 1e7);
@@ -1980,14 +1991,14 @@ function resumeRun(){
   /* 续局后统计不能从 0 起，否则结算页的"本局输出"只算最后一段 */
   G.runDmg = cpNum(cp.dmg, 0, 0);
   G.runTaken = cpNum(cp.tkn, 0, 0);
-  G.bountyDone = cpNum(cp.bountyDone, 0, 0, 99); G.expOver = cpNum(cp.expOver, 0, 0, 1e9); G.bountyRef = null;
+  G.bountyDone = cpNum(cp.bountyDone, 0, 0, 1e6); G.expOver = cpNum(cp.expOver, 0, 0, 1e9); G.bountyRef = null;
   G.bountyWave = cpNum(cp.bountyWave, 0, 0, 2000); G.bossWaveDone = cpNum(cp.bossWaveDone, 0, 0, 2000); G.questWave = cpNum(cp.questWave, 0, 0, 2000);
   G.cycle = cpNum(cp.cycle, 1, 1, 99);
   G.swords = cpNum(cp.swords, 0, 0, 3);
   G.rerollExtra = cpNum(cp.rerollExtra, 0, 0, 20);
-  G.swordDmg = !!cp.swordDmg; G.swordCool = [0,0,0]; G.swordBlock = cpNum(cp.swordBlock, 0, 0, 9);
+  G.swordDmg = !!cp.swordDmg; G.swordCool = [0,0,0]; G.swordBlock = cpNum(cp.swordBlock, 0, 0, 1e6);
   G.saveUsed = !!cp.saveUsed;
-  G.shopBuys = cpNum(cp.shopBuys, 0, 0, 60);
+  G.shopBuys = cpNum(cp.shopBuys, 0, 0, 1e6);
   /* 刷新次数也存：不存的话在商店里刷新页面，本轮刷新价就回到最低档 */
   G.shopRolls = cpNum(cp.shopRolls, 0, 0, 40);
   G.shopSoldLk = cpObj(cp.shopSoldLk) || {};
@@ -2211,6 +2222,7 @@ function resumeRun(){
       shopWave = cpNum(csh.wave, G.wave, 1, 2000);
       /* 淬锋的解锁门槛按进店时手上的剑数冻结：不带档，续局后淬锋会消失 */
       G.shopSwordsAtOpen = cpNum(cp.shopSwords, G.swords || 0, 0, 9);
+      G.shopRolls = cpNum(cp.shopRolls, 0, 0, 40);   /* openShop 会清零本波刷新数，续局必须压回存档值 */
       G.state = 'shop';
       showScreen('scrShop');
       try{ renderShop(); }catch(e){}
@@ -3042,6 +3054,7 @@ function closeShop(){
   /* 连点/双击时按钮还会被命中第二次：不拦就把同一波内容生成两遍，怪直接翻倍而波数不变 */
   if (!G || G.state !== 'shop') return;
   G.state = 'playing';
+  G.shopDoneWave = G.wave;
   showScreen(null);
   spawnWaveContent();
   waveExtras();
@@ -3248,7 +3261,9 @@ function drawSwords(){
 
 function spawnGate(){
   /* 同一波只允许一个守关：waveStart 与场上腾位后的补生成都会走这里 */
-  if (!G || G.gate || G.gateDoneWave === G.wave) return;
+  if (!G) return;
+  if (G.gate) return;
+  if (G.gateDoneWave === G.wave){ G.gatePending = 0; return; }
   var e = spawnEnemy('tank');
   /* 满员时不能直接丢掉：第 20/30 波怪多，守关会整只消失；记下本波排队，腾位后补 */
   if (!e){ G.gatePending = G.wave; return; }
@@ -7258,26 +7273,13 @@ function upgPool(noLock){
 }
 
 function showUpgrade(){
-  var p = G.player;
-  var pool = upgPool();
-  var evos = readyEvos();
-
-  var picks = [];
-  if (evos.length) picks.push(evos[Math.floor(Math.random()*evos.length)]);
-
-  var copy = pool.slice();
-  while (picks.length < 3 && copy.length){
-    var idx = Math.floor(Math.random()*copy.length);
-    picks.push(copy.splice(idx,1)[0]);
-  }
+  /* 走统一的 buildPicks：普通升级也要吃「同系共鸣」的权重翻倍与同系保底，
+     以前这里自己写了一套无权重抽取，只有重抽才生效，异变等于半个摆设 */
+  var picks = buildPicks();
   if (!picks.length && S.set.lockUpg){
     /* 玩家把常用强化全锁了不等于"强化已全满"：忽略锁定再抽一遍，
        否则每次升级都按全满处理，白送 35% 血 + 20 金币，可以故意锁满无限刷 */
-    var c2 = upgPool(true).slice();
-    while (picks.length < 3 && c2.length){
-      var i2 = Math.floor(Math.random()*c2.length);
-      picks.push(c2.splice(i2,1)[0]);
-    }
+    picks = buildPicks(null, true);
   }
   if (!picks.length){
     /* 真正全满：安静跳过，不发奖励（否则等于把升级变成回血提款机） */
@@ -7296,8 +7298,8 @@ function showUpgrade(){
 }
 
 /* 生成一批强化卡（重抽复用） */
-function buildPicks(avoidNames){
-  var pool = upgPool();
+function buildPicks(avoidNames, noLock){
+  var pool = upgPool(noLock);
   var rl = resoSchools();
   /* 先把命中的卡收集到临时数组再追加：
      原来边遍历边 push，pool.length 会随着 push 一起变长，条件永远成立 → 重抽时死循环卡死 */
@@ -10069,6 +10071,7 @@ renderMenu();
 showScreen('scrMenu');
 var LIVE = false;
 try { LIVE = sessionStorage.getItem('gz_live') === '1'; } catch(e){}
+try { if (EN_LANG) document.title = 'Horde Tide'; } catch(e){}
 if ((S.autoResume || LIVE) && S.checkpoint){
   S.autoResume = false; saveNow();
   setTimeout(function(){ if (G && G.state === 'menu') resumeRun(); }, 260);
