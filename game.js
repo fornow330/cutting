@@ -1902,7 +1902,7 @@ function saveCheckpoint(persist, force){
       swordDmg: !!G.swordDmg, swordBlock: G.swordBlock || 0,
       bountyDone: G.bountyDone || 0, expOver: G.expOver || 0,
       /* 本波一次性内容标记：不带档，续局会把悬赏/首领/支线重新发一遍 */
-      bountyWave: G.bountyWave || 0, bossWaveDone: G.bossWaveDone || 0, questWave: G.questWave || 0,
+      bountyWave: G.bountyWave || 0, bountyPending: G.bountyPending || 0, gatePending: G.gatePending || 0, bossWaveDone: G.bossWaveDone || 0, questWave: G.questWave || 0,
       /* 一次性资源/累计价格必须入档，否则读档被刷新：saveUsed 护盾、shopBuys 单局涨价、comboCores 连杀星核、comboBest 最高连杀。 */
       saveUsed: !!G.saveUsed, shopBuys: G.shopBuys || 0, shopRolls: G.shopRolls || 0,
       comboCores: G.comboCores || 0, comboBest: G.comboBest || 0, waveHeal: G.waveHeal || 0,
@@ -1921,7 +1921,7 @@ function saveCheckpoint(persist, force){
       fx: {
         zone: G.zone ? {x:G.zone.x, y:G.zone.y, r:G.zone.r, r0:G.zone.r0, t:G.zone.t, speed:G.zone.speed} : null,
         hunter: G.hunter ? {x:G.hunter.x, y:G.hunter.y, tcd:G.hunter.tcd, grow:G.hunter.grow} : null,
-        hold: G.hold ? {x:G.hold.x, y:G.hold.y, out:G.hold.out, warn:G.hold.warn, done:!!G.hold.done} : null
+        hold: G.hold ? {x:G.hold.x, y:G.hold.y, r:G.hold.r, out:G.hold.out, warn:G.hold.warn, done:!!G.hold.done} : null
       },
       /* 锁定商品买过之后刷新/续局不能重新上架，否则同一件能无限买 */
       shopSoldLk: G.shopSoldLk || null,
@@ -1938,6 +1938,25 @@ function saveCheckpoint(persist, force){
       needPick: G.state === 'levelup',
       gateDoneWave: G.gateDoneWave || 0, enrageW: G.enrageW || 0,
       gate: (G.gate && G.gate.e && G.gate.e.hp > 0) ? {t:G.gate.t, max:G.gate.max, hp:G.gate.e.hp} : null,
+      /* 首领本体必须入档：只存 bossWaveDone 不够，刷新时 boss 还活着但副本不在，
+         waveStart 会重新 spawn 一只满血首领，等于刷新白重置整场首领战 */
+      boss: (G.boss && !G.boss.dead) ? {
+        key: G.boss.bossDef && G.boss.bossDef.key,
+        x:G.boss.x, y:G.boss.y, r:G.boss.r, hp:G.boss.hp, hpMax:G.boss.hpMax,
+        spd:G.boss.spd, dmg:G.boss.dmg, col:G.boss.col, xp:G.boss.xp,
+        rot:G.boss.rot, tcd:G.boss.tcd, timer:G.boss.timer, hurt:G.boss.hurt,
+        phase:G.boss.phase, haste:G.boss.haste, introT:G.boss.introT,
+        dashT:G.boss.dashT, dashVX:G.boss.dashVX, dashVY:G.boss.dashVY
+      } : null,
+      bossWarn: (G.bossWarn && G.bossWarn.def) ? {
+        t:G.bossWarn.t, key:G.bossWarn.def.key, ang:G.bossWarn.ang, rad:G.bossWarn.rad, k:G.bossWarn.k
+      } : null,
+      /* 双生首领的两只小首领不是 G.boss，刷新不存就只剩主首领，白少打两只 */
+      minis: (G.enemies || []).filter(function(e){ return e && e.mini && !e.dead; }).map(function(e){
+        return { key:e.bossDef && e.bossDef.key, x:e.x, y:e.y, r:e.r, hp:e.hp, hpMax:e.hpMax,
+          spd:e.spd, dmg:e.dmg, col:e.col, xp:e.xp, rot:e.rot, tcd:e.tcd, timer:e.timer,
+          hurt:e.hurt, shootT:e.shootT };
+      }),
       diff: (G.diff && G.diff.key) || S.diff, char: S.char, hist: G.hist || [],
       player: JSON.parse(JSON.stringify(G.player)),
       stacks: JSON.parse(JSON.stringify(G.stacks || {})),
@@ -1992,7 +2011,7 @@ function resumeRun(){
   G.runDmg = cpNum(cp.dmg, 0, 0);
   G.runTaken = cpNum(cp.tkn, 0, 0);
   G.bountyDone = cpNum(cp.bountyDone, 0, 0, 1e6); G.expOver = cpNum(cp.expOver, 0, 0, 1e9); G.bountyRef = null;
-  G.bountyWave = cpNum(cp.bountyWave, 0, 0, 2000); G.bossWaveDone = cpNum(cp.bossWaveDone, 0, 0, 2000); G.questWave = cpNum(cp.questWave, 0, 0, 2000);
+  G.bountyWave = cpNum(cp.bountyWave, 0, 0, 2000); G.bountyPending = cpNum(cp.bountyPending, 0, 0, 2000); G.gatePending = cpNum(cp.gatePending, 0, 0, 2000); G.bossWaveDone = cpNum(cp.bossWaveDone, 0, 0, 2000); G.questWave = cpNum(cp.questWave, 0, 0, 2000);
   G.cycle = cpNum(cp.cycle, 1, 1, 99);
   G.swords = cpNum(cp.swords, 0, 0, 3);
   G.rerollExtra = cpNum(cp.rerollExtra, 0, 0, 20);
@@ -2121,6 +2140,62 @@ function resumeRun(){
   refreshModFlags();   /* 读档恢复的异变也要立刻反映到预算标志 */
   G.resuming = true;
   waveStart();
+  /* 首领战续局：waveStart 只会重新挂 3 秒预警，必须把存档里的首领本体和预警接回来。
+     否则刷新页面等于白重置一次满血首领。 */
+  var cpb = cpObj(cp.boss);
+  if (cpb && typeof cpb.key === 'string' && G.bossWaveDone !== G.wave){
+    var rbdef = null;
+    for (var rbk=0; rbk<BDEF.length; rbk++){ if (BDEF[rbk].key === cpb.key){ rbdef = BDEF[rbk]; break; } }
+    if (rbdef){
+      G.bossWarn = null;
+      var rbe = {
+        type:'boss', x:cpNum(cpb.x, 0, -1e5, 1e5), y:cpNum(cpb.y, 0, -1e5, 1e5),
+        r:cpNum(cpb.r, rbdef.r, 8, 200), hp:cpNum(cpb.hp, 1, 1, 1e12),
+        hpMax:cpNum(cpb.hpMax, 1, 1, 1e12), spd:cpNum(cpb.spd, rbdef.spd, 0, 1000),
+        dmg:cpNum(cpb.dmg, rbdef.dmg, 0, 1000), col:rbdef.col, xp:20,
+        rot:cpNum(cpb.rot, 0, -1e4, 1e4), tcd:cpNum(cpb.tcd, 0, 0, 100),
+        timer:cpNum(cpb.timer, 1.2, 0, 100), hurt:cpNum(cpb.hurt, 0, 0, 10),
+        dead:false, boss:true, shoot:true, bossDef:rbdef,
+        phase:cpNum(cpb.phase, 1, 1, 3), haste:cpNum(cpb.haste, 1, 0.1, 10),
+        introT:cpNum(cpb.introT, 0, 0, 10), dashT:cpNum(cpb.dashT, 0, 0, 100),
+        dashVX:cpNum(cpb.dashVX, 0, -1e4, 1e4), dashVY:cpNum(cpb.dashVY, 0, -1e4, 1e4)
+      };
+      if (rbe.hp > rbe.hpMax) rbe.hp = rbe.hpMax;
+      G.enemies.push(rbe); G.boss = rbe; G.bossDef = rbdef;
+    }
+  }
+  /* 双生小首领：独立于主首领，按存档恢复，避免刷新后双生战直接少两只 */
+  var cpminis = Array.isArray(cp.minis) ? cp.minis : [];
+  for (var cmi=0; cmi<cpminis.length; cmi++){
+    var cm0 = cpObj(cpminis[cmi]);
+    if (!cm0 || typeof cm0.key !== 'string') continue;
+    var cmdef = null;
+    for (var cmk=0; cmk<BDEF.length; cmk++){ if (BDEF[cmk].key === cm0.key){ cmdef = BDEF[cmk]; break; } }
+    if (!cmdef) continue;
+    G.enemies.push({
+      type:'elite', x:cpNum(cm0.x, 0, -1e5, 1e5), y:cpNum(cm0.y, 0, -1e5, 1e5),
+      r:cpNum(cm0.r, cmdef.r*0.8, 8, 200), hp:cpNum(cm0.hp, 1, 1, 1e12),
+      hpMax:cpNum(cm0.hpMax, 1, 1, 1e12), spd:cpNum(cm0.spd, cmdef.spd, 0, 1000),
+      dmg:cpNum(cm0.dmg, cmdef.dmg, 0, 1000), col:cmdef.col, xp:14,
+      rot:cpNum(cm0.rot, 0, -1e4, 1e4), tcd:cpNum(cm0.tcd, 0, 0, 100),
+      timer:cpNum(cm0.timer, 1.6, 0, 100), hurt:cpNum(cm0.hurt, 0, 0, 10),
+      shootT:cpNum(cm0.shootT, 0, 0, 100), dead:false, boss:false, elite:true, mini:true,
+      shoot:true, bossDef:cmdef
+    });
+  }
+  if (!cpb){
+    var cpw = cpObj(cp.bossWarn);
+    if (cpw && typeof cpw.key === 'string' && G.bossWaveDone !== G.wave){
+      var wbdef = null;
+      for (var wbk=0; wbk<BDEF.length; wbk++){ if (BDEF[wbk].key === cpw.key){ wbdef = BDEF[wbk]; break; } }
+      if (wbdef){
+        G.bossWarn = {
+          t:cpNum(cpw.t, 3, 0, 3), def:wbdef,
+          ang:cpNum(cpw.ang, 0, -10, 10), rad:cpNum(cpw.rad, 600, 0, 1e5), k:cpNum(cpw.k, 1, 0.01, 1e6)
+        };
+      }
+    }
+  }
   /* 读档保留本波异变：waveStart 的 endModifiers 会整体撤掉异变，撒手会让战力掉回基线、守点/毒圈/猎手消失。这里按存档值重放并重建实体。 */
   var rmods = Array.isArray(cp.mods) ? cp.mods : [];
   if (rmods.length){
@@ -2167,7 +2242,7 @@ function resumeRun(){
       G.hunter.tcd = cpNum(ch2.tcd, G.hunter.tcd, 0, 1e4); G.hunter.grow = cpNum(ch2.grow, G.hunter.grow, 0, 1e4);
     } else if (!ch2) G.hunter = null;
     var cho2 = cpObj(cfx.hold);
-    if (cho2 && G.hold){ G.hold.out = cpNum(cho2.out, G.hold.out, 0, 1e4); G.hold.warn = cpNum(cho2.warn, G.hold.warn, 0, 1e4); G.hold.done = !!cho2.done; }
+    if (cho2 && G.hold){ G.hold.x = cpNum(cho2.x, G.hold.x, -1e5, 1e5); G.hold.y = cpNum(cho2.y, G.hold.y, -1e5, 1e5); G.hold.r = cpNum(cho2.r, G.hold.r, 40, 1000); G.hold.out = cpNum(cho2.out, G.hold.out, 0, 1e4); G.hold.warn = cpNum(cho2.warn, G.hold.warn, 0, 1e4); G.hold.done = !!cho2.done; }
     else if (!cho2) G.hold = null;
   }
   /* 前面的 waveStart 与异变重放会顺手治一次血（waveStart 的波次治疗），
@@ -2807,8 +2882,8 @@ function renderShop(){
   if (stEl){
     var nb = (G && G.shopBuys) || 0, nr = (G && G.shopRolls) || 0;
     stEl.textContent = (nb || nr)
-      ? (EN_LANG ? ('Bought ' + nb + ' · rerolled ' + nr + ' · next price +' + Math.round(26 * nb + 12 * nr) + '%')
-                 : ('本局已买 ' + nb + ' 件 · 重抽 ' + nr + ' 次 · 下次价格上浮 ' + Math.round(26 * nb + 12 * nr) + '%'))
+      ? (EN_LANG ? ('Bought ' + nb + ' · rerolled ' + nr + ' · next restock +' + Math.round(26 * nb + 12 * nr) + '%')
+                 : ('本局已买 ' + nb + ' 件 · 重抽 ' + nr + ' 次 · 下次刷新价格上浮 ' + Math.round(26 * nb + 12 * nr) + '%'))
       : (shopWave > 5
           ? (EN_LANG ? ('This wave ×' + (1 + 0.10 * (shopWave - 5)).toFixed(1) + ' base price')
                      : ('本波价位 ×' + (1 + 0.10 * (shopWave - 5)).toFixed(1) + '（随波次上浮）'))
@@ -3363,7 +3438,11 @@ function spawnDummies(){
 function startPractice(){
   tone(440, 0.16, 'sine', 0.05);
   startRun(false);
+  /* 练习场从第 20 波开始，但 startRun 已经按第 1 波生成了 6 只小怪和初始晶体。
+     不清掉就会带着一堆 1 波小怪和免费经验进练习场，测 DPS 时混入非假人目标。 */
+  G.enemies = []; G.ebullets = []; G.bullets = []; G.gems = []; G.pickups = [];
   G.practice = true;
+  try{ sessionStorage.setItem('gz_practice', '1'); }catch(e){}
   G.cycle = 1;
   G.wave = 19;
   waveStart();
@@ -3534,7 +3613,8 @@ function updateSpawn(dt){
     }
   }
   /* 上一波满员没挤进来的悬赏，空出位置就立刻补上 */
-  if (G.bountyPending === G.wave && G.enemies.length < enemyCap()){ G.bountyPending = 0; spawnBounty(); }
+  /* 悬赏因满员挂起后不绑死某一波：刷新后按存档恢复，只要场上有位就补刷 */
+  if (G.bountyPending && G.enemies.length < enemyCap()){ spawnBounty(); }
   /* 守关同理：第 10/20/30… 波满员时先排队，别让整只守关被 spawnEnemy 的 null 吞掉 */
   if (G.gatePending === G.wave && G.enemies.length < enemyCap()) spawnGate();
   G.spawnT -= dt;
@@ -7315,10 +7395,22 @@ function buildPicks(avoidNames, noLock){
     var hasSchool = false;
     for (var hs=0; hs<picks.length; hs++) if (rl.indexOf(picks[hs].def.school) >= 0) hasSchool = true;
     if (!hasSchool){
+      var schoolPick = null;
       for (var rs=0; rs<pool.length; rs++){
-        if (rl.indexOf(pool[rs].def.school) >= 0){
-          picks[picks.length-1] = pool[rs];
-          break;
+        var cit = pool[rs];
+        if (rl.indexOf(cit.def.school) < 0) continue;
+        var dupSchool = false;
+        for (var ds=0; ds<picks.length; ds++) if (picks[ds].def.id === cit.def.id){ dupSchool = true; break; }
+        if (!dupSchool){ schoolPick = cit; break; }
+      }
+      /* 同系保底不能顶掉进化：原来直接替换最后一张，进化+共鸣时会把进化卡吃掉。
+         有空位就追加，满 3 张才找一个非进化位替换。 */
+      if (schoolPick){
+        if (picks.length < 3) picks.push(schoolPick);
+        else {
+          for (var rp2=0; rp2<picks.length; rp2++){
+            if (picks[rp2].kind !== 'evo'){ picks[rp2] = schoolPick; break; }
+          }
         }
       }
     }
@@ -7327,7 +7419,12 @@ function buildPicks(avoidNames, noLock){
   while (picks.length < 3 && copy.length && guard++ < 200){
     var idx = Math.floor(Math.random()*copy.length);
     var item = copy[idx];
-    if (avoidNames && avoidNames.indexOf(item.def.name) >= 0 && copy.length > 3) continue;
+    /* 同系权重会把同一张卡在池里重复追加；抽卡必须按 id 去重，
+       否则一次三选一可能给出两张同名卡，选两次等于白拿一级。 */
+    var dupPick = false;
+    for (var dp=0; dp<picks.length; dp++) if (picks[dp].def.id === item.def.id){ dupPick = true; break; }
+    if (dupPick){ copy.splice(idx,1); continue; }
+    if (avoidNames && avoidNames.indexOf(item.def.name) >= 0 && copy.length > 3){ copy.splice(idx,1); continue; }
     copy.splice(idx,1);
     picks.push(item);
   }
@@ -8755,7 +8852,12 @@ function startRun(isDaily, dayKey, seed){
   S.shopLock = {}; try{ saveNow(); }catch(e){}
   G.charUsed = S.char;   /* 记下本局用的角色：中途在角色页换了别的，也不影响"同角色再来" */
   G.state = 'playing';
-  try { sessionStorage.setItem('gz_live', '1'); } catch(e){}
+  try {
+    sessionStorage.setItem('gz_live', '1');
+    /* 每日挑战/练习场没有可续的局面：单独打标，刷新时不要拿主线的旧续局点顶上 */
+    if (isDaily) sessionStorage.setItem('gz_daily', '1'); else sessionStorage.removeItem('gz_daily');
+    sessionStorage.removeItem('gz_practice');
+  } catch(e){}
   keepAwake();
   JOY.active = false; JOY.dx = 0; JOY.dy = 0;
   showScreen(null);
@@ -8779,6 +8881,7 @@ function goHome(){
      否则菜单里的「继续上一局」还能把已经放弃的局接回来 */
   /* v122：练习场不写续局点，也不该顺手删掉主线的续局点；和每日挑战一样只清本局内存 */
   if (G && G.state !== 'menu' && !G.daily && !G.practice){ S.checkpoint = null; }
+  try{ sessionStorage.removeItem('gz_daily'); sessionStorage.removeItem('gz_practice'); sessionStorage.removeItem('gz_live'); }catch(e){}
   G = newGame();
   G.speed = 1;
   G.state = 'menu';
@@ -9092,7 +9195,10 @@ function restartRun(){
   var wasP = !!(G && G.practice);
   startRun(false);
   if (wasP){
-    G.practice = true; G.wave = 19;
+    G.enemies = []; G.ebullets = []; G.bullets = []; G.gems = []; G.pickups = [];
+    G.practice = true;
+    try{ sessionStorage.setItem('gz_practice', '1'); }catch(e){}
+    G.wave = 19;
     /* 练习场只测输出：继承个人周目会让敌人 HP/移速按周目加成，同一个假人读数前后不可比 */
     G.cycle = 1;
     waveStart();
@@ -10069,10 +10175,20 @@ G = newGame();
 G.state = 'menu';
 renderMenu();
 showScreen('scrMenu');
-var LIVE = false;
-try { LIVE = sessionStorage.getItem('gz_live') === '1'; } catch(e){}
+var LIVE = false, DAILY_LIVE = false, PRACTICE_LIVE = false;
+try {
+  LIVE = sessionStorage.getItem('gz_live') === '1';
+  DAILY_LIVE = sessionStorage.getItem('gz_daily') === '1';
+  PRACTICE_LIVE = sessionStorage.getItem('gz_practice') === '1';
+} catch(e){}
+/* 每日挑战和练习场本身不写续局点；刷新时如果拿主线的旧 checkpoint 顶上，
+   会从每日/练习场直接跳进一条主线旧局。清掉本次标记，回到菜单。 */
+if (DAILY_LIVE || PRACTICE_LIVE){
+  LIVE = false;
+  try{ sessionStorage.removeItem('gz_daily'); sessionStorage.removeItem('gz_practice'); sessionStorage.removeItem('gz_live'); }catch(e){}
+}
 try { if (EN_LANG) document.title = 'Horde Tide'; } catch(e){}
-if ((S.autoResume || LIVE) && S.checkpoint){
+if (!DAILY_LIVE && !PRACTICE_LIVE && (S.autoResume || LIVE) && S.checkpoint){
   S.autoResume = false; saveNow();
   setTimeout(function(){ if (G && G.state === 'menu') resumeRun(); }, 260);
 }
