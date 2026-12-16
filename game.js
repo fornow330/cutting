@@ -1162,7 +1162,7 @@ function newGame(){
     parts:[], partPool:[], dmgs:[], rings:[],
     deco: deco, dust: dust,
     spawnT:0.35, shockT:3.5, auraT:0, guard:null, shopBuys:0, shopRolls:0, splitQ:[],
-    shake:0, hitstop:0, comboK:0, comboT:0, comboBreak:0, waveHeal:0, deathCause:'', lastSrc:'', heartT:0, saveUsed:false, bossKills:0, breathe:false, wdmg:0, wtaken:0, runDmg:0, runTaken:0, hist:[], hellBonus:0,
+    shake:0, hitstop:0, comboK:0, comboT:0, comboBreak:0, waveHeal:0, deathCause:'', lastSrc:'', _lastBossDef:null, _lastBossPhase:0, heartT:0, saveUsed:false, bossKills:0, breathe:false, wdmg:0, wtaken:0, runDmg:0, runTaken:0, hist:[], hellBonus:0,
     boss:null, bossDef:null,
     mods:[], modState:{}, modUsed:[], hunter:null, zone:null, hold:null, meteors:[], zaps:[], coresBonus:0,
     cycle: Math.max(1, S.set.cycle || 1), theme:0, bossWarn:null,
@@ -1604,7 +1604,7 @@ function killEnemy(e){
   G.kills++;
   /* 图鉴战绩：按怪种累计击杀数。每日是固定种子可以无限重开、练习场是无限假人，
      这两个模式往里灌数等于图鉴与「收集进度」可以刷 */
-  if (!e.boss && e.type && !G.daily && !G.practice){
+  if (!e.boss && !e.gate && !e.mini && e.type && !G.daily && !G.practice){
     S.monKills = S.monKills || {};
     S.monKills[e.type] = (S.monKills[e.type] || 0) + 1;
   }
@@ -1642,8 +1642,13 @@ function killEnemy(e){
 
   if (e.boss){
     G.bossKills = (G.bossKills || 0) + 1;
-    G.bossWaveDone = G.wave;
-    G.boss = null;
+    /* 首领可能跨波存活：低 DPS 时上一只还没打死，下一只首领波又开了新首领。
+       以前这里无条件把 G.boss 置空并把 bossWaveDone 记到当前波，打死旧首领
+       会把新首领的血条/引用一起清掉，还会让本波首领提前判定为已完成。 */
+    if (G.boss === e){
+      G.bossWaveDone = G.wave;
+      G.boss = null;
+    }
     G.shake = 18;
     if (e.bossDef && e.bossDef.key && !G.practice && !G.daily){
       S.stats.bosses[e.bossDef.key] = true;
@@ -1742,6 +1747,8 @@ function saveShield(){
                 : '紧急护盾：前 10 波保你一命，回复至 35% 生命');
   sfx('revive');
   spawnGuard();
+  /* 护盾是一次性保命资源：不立刻落档，刷新页面就能把 saveUsed 洗回去再白拿一次。 */
+  try{ saveCheckpoint(); }catch(e){}
   return true;
 }
 
@@ -1764,6 +1771,8 @@ function damagePlayer(raw, src){
     sfx('coin');
     var bt2 = PNow();
     if (!window.__blkT || bt2 - window.__blkT > 2000){ window.__blkT = bt2; toast(EN_LANG ? 'Flying sword blocked the hit' : '飞剑挡下这一击'); }
+    /* 飞剑也是消耗品：挡完立即落档，避免刷新页面把剑数回滚。 */
+    try{ saveCheckpoint(); }catch(e){}
     return false;
   }
   var d = raw * armorTaken(p.armor) * (p.dmgTake || 1);
@@ -1771,6 +1780,11 @@ function damagePlayer(raw, src){
   G.runTaken = (G.runTaken || 0) + d;
   p.hp -= d;
   if (src) G.lastSrc = src;
+  /* 跨波双首领时 G.boss 可能已经换成新首领，死因要认"这一次真正打中你的首领" */
+  if (src === 'boss'){
+    G._lastBossDef = G.bossDef || G._lastBossDef;
+    G._lastBossPhase = (G.boss && G.boss.phase) || G._lastBossPhase || 1;
+  }
   p.hurtFlash = 0.28;
   G.shake = Math.max(G.shake, 4);
   addDmg(p.x, p.y-26, d, false);
@@ -1779,7 +1793,11 @@ function damagePlayer(raw, src){
   if (saveShield()) return false;
   if (p.hp <= 0){
     p.hp = 0;
-    if (G.lastSrc === 'boss') G.deathCause = '首领「' + (G.bossDef ? G.bossDef.name : '未知') + '」' + (G.boss && G.boss.phase > 1 ? ' · ' + phaseName(G.boss.phase) : '');
+    if (G.lastSrc === 'boss'){
+      var _bd = G._lastBossDef || G.bossDef;
+      var _bp = G._lastBossPhase || (G.boss && G.boss.phase) || 1;
+      G.deathCause = '首领「' + (_bd ? _bd.name : '未知') + '」' + (_bp > 1 ? ' · ' + phaseName(_bp) : '');
+    }
     else G.deathCause = SRC_NAME[G.lastSrc] || '未知';
     gameOver(); return true;
   }
@@ -1799,7 +1817,11 @@ function waveStart(){
   G.waveHeal = 0;
   /* endModifiers 会把异变清空，先把本波用过的异变名字留下来，给结算图的「崩盘波」追因 */
   G.lastWaveMods = (G.mods && G.mods.length) ? G.mods.map(function(m){ return m.name; }) : [];
-  G.bountyRef = null;   /* 上一波的悬赏没打完就作废，不跨波累积 */
+  /* 上一波没打完的悬赏作废：只把 ref 置空，怪还留在场上，
+     击杀时仍按 e.bounty 发 +45 金币 +3 星核，等于把过期悬赏拖到后面白拿。
+     这里顺手抹掉悬赏标记，怪继续当普通精英，但不再结算悬赏奖励。 */
+  if (G.bountyRef && !G.bountyRef.dead) G.bountyRef.bounty = false;
+  G.bountyRef = null;
   /* 续局时 cp.mods 已经恢复到 G.mods（尚未结算属性），这里不能清零：
      否则本波刷怪会按“无异变”生成，随后才补异变，首批怪永久少速度/血量/数量加成 */
   if (!G.resuming) endModifiers();
@@ -1811,9 +1833,20 @@ function waveStart(){
   G.wdmg = 0; G.wtaken = 0;
   G.wk0 = (G.kills || 0);   /* 每波击杀的起点：结算页要按波拆开看 */
   G.wave++;
+  /* 上一波剩不到 3 秒的预警不能带进下一波：否则新波刚开打，旧首领就从玩家背后落地。 */
+  if (!G.resuming) G.bossWarn = null;
   /* 满员没挤进来的守关不能直接作废：改挂到当前波，腾出位置后由 waveExtras/updateSpawn 补生成 */
+  /* 守关塔只属于发起它的那一波：上一波没打完的塔如果继续留在场上，
+     下一波的守关会一直被 spawnGate 的 "已有 gate" 挡掉，玩家连打两波都等不到新塔。
+     这里在换波时清掉旧塔实体，旧塔不再结算奖励。 */
+  if (!G.resuming && G.gate){
+    var _og = G.gate.e;
+    if (_og && G.enemies.indexOf(_og) >= 0) G.enemies.splice(G.enemies.indexOf(_og), 1);
+    G.gate = null;
+    GRID.map = null;
+  }
   G.gatePending = G.gatePending ? G.wave : 0;
-  G.breathe = (G.wave >= 20 && G.wave % 5 === 0);
+  G.breathe = (!G.practice && G.wave >= 20 && G.wave % 5 === 0);
   if (G.breathe) toast('喘息波：怪物变少，掉落翻倍');
   var thIdx = Math.floor((G.wave - 1) / 10) % THEME.length;
   if (thIdx !== (G.theme || 0)){
@@ -1822,9 +1855,14 @@ function waveStart(){
     toast('地貌变化 · ' + THEME[thIdx].name);
   }
   G.waveT = 0;
-  G.player.hp = Math.min(G.player.hpMax, G.player.hp + G.player.hpMax*0.06);
+  /* 续局会重跑 waveStart；这里再补 6% 等于每刷新一次白回一次血。
+     正常换波才回，读档保持存档那一刻的血量。 */
+  if (!G.resuming) G.player.hp = Math.min(G.player.hpMax, G.player.hp + G.player.hpMax*0.06);
+  /* 第 56 波正好也是补给站波（56 % 5 === 1），提示必须放在进店 return 之前，否则永远看不到 */
+  if (!G.practice && G.wave === 56) toast('活动区开始收缩，边界逼近');
   var skipShopThisWave = !!(G.resuming && G.shopDoneWave === G.wave);
-  if (G.wave > 1 && G.wave % 5 === 1 && !skipShopThisWave) { openShop(); return; }
+  /* 练习场是连续测 DPS 的沙盘：每隔 5 波弹一次三格商店会打断读数和手感 */
+  if (!G.practice && G.wave > 1 && G.wave % 5 === 1 && !skipShopThisWave) { openShop(); return; }
   if (!S.tutorial && G.wave <= 3){
     /* 引导带进度，玩家知道还有几步就结束，不会以为是随机提示 */
     if (G.wave === 2) hint(EN_LANG ? 'Guide 2/3 · walk over teal crystals for XP, then pick a card'
@@ -1844,7 +1882,6 @@ function waveStart(){
   /* 练习场只测输出：毒圈/猎手/迷雾会改写读数，甚至把玩家打死 */
   if (!G.resuming && G.wave >= 6 && !G.practice) pickModifiers();
   if (!G.resuming) saveCheckpoint();
-  if (G.wave === 56) toast('活动区开始收缩，边界逼近');
   /* skipShopThisWave 只该跳过“重新开商店”，不能连本波内容一起跳过：
      商店关掉后的快照里没有小怪实体，跳过后刷新会得到一个空波。 */
   spawnWaveContent(); waveExtras();
@@ -1858,7 +1895,8 @@ function waveStart(){
    这些整段被跳过，11、21、31… 的支线和 6、11、16… 的悬赏永远不生成 */
 function waveExtras(){
   if (!G) return;
-  spawnBounty();
+  /* 练习场只测输出：悬赏精英会在假人旁边乱跑并抢走伤害统计，别刷。 */
+  if (!G.practice) spawnBounty();
   /* 练习场也不是主线：第 20 波再刷一只带血条的守关塔、再弹周目收缩提示，纯属误导 */
   if (!G.training && !G.practice){
     if (G.gatePending && !G.gate) spawnGate();
@@ -1970,6 +2008,10 @@ function saveCheckpoint(persist, force){
           hurt:e.hurt, shootT:e.shootT };
       }),
       diff: (G.diff && G.diff.key) || S.diff, char: S.char, hist: G.hist || [],
+      /* 急救护盾召唤的援护分身也入场了：不存的话刷新页面它直接消失，
+         而 saveUsed 已经记成用掉，等于白丢一次保命资源 */
+      guard: (G.guard ? {x:G.guard.x, y:G.guard.y, hp:G.guard.hp, hpMax:G.guard.hpMax,
+        r:G.guard.r, t:G.guard.t, ss:G.guard.ss} : null),
       player: JSON.parse(JSON.stringify(G.player)),
       stacks: JSON.parse(JSON.stringify(G.stacks || {})),
       evoDone: JSON.parse(JSON.stringify(G.evoDone || {})),
@@ -2118,6 +2160,21 @@ function resumeRun(){
     /* 相机从新局原点开始会先把镜头从错误位置拉回玩家，续局落地应直接对准存档坐标 */
     G.cam.x = pp.x; G.cam.y = pp.y;
   }
+  var cg = cpObj(cp.guard);
+  if (cg){
+    var gss = cpObj(cg.ss) || {};
+    G.guard = {
+      x: cpNum(cg.x, G.player.x + 34, -1e5, 1e5),
+      y: cpNum(cg.y, G.player.y - 40, -1e5, 1e5),
+      hpMax: cpNum(cg.hpMax, 140, 1, 1e6),
+      hp: cpNum(cg.hp, 140, 1, 1e6),
+      r: cpNum(cg.r, 22, 4, 200),
+      t: cpNum(cg.t, 0, 0, 1e4),
+      hurt: 0,
+      ss: {w: cpNum(gss.w, 30, 1, 2000), lv: cpNum(gss.lv, 30, 1, 999), fb: !!gss.fb}
+    };
+    if (G.guard.hp > G.guard.hpMax) G.guard.hp = G.guard.hpMax;
+  }
   if (G.player.level > LEVEL_CAP){ G.player.level = LEVEL_CAP; G.player.exp = 0; G.player.expNext = 1; }
   /* 这四个是"id → 次数/标记"的字典，被写坏成数组或字符串时直接当对象用会在严格模式下抛 TypeError */
   G.stacks = cpObj(cp.stacks) || {}; G.evoDone = cpObj(cp.evoDone) || {};
@@ -2159,6 +2216,9 @@ function resumeRun(){
     var rbdef = null;
     for (var rbk=0; rbk<BDEF.length; rbk++){ if (BDEF[rbk].key === cpb.key){ rbdef = BDEF[rbk]; break; } }
     if (rbdef){
+      /* 先清掉 waveStart 刚挂的警告，true 来源统一由下面按存档 cp.bossWarn 重建。
+         旧首领跨波还活着时存档可能同时有「旧首领本体」和「新首领预警」，
+         两者都要恢复，否则刷新续局会把本该来的新首领吞掉。 */
       G.bossWarn = null;
       var rbe = {
         type:'boss', x:cpNum(cpb.x, 0, -1e5, 1e5), y:cpNum(cpb.y, 0, -1e5, 1e5),
@@ -2196,50 +2256,48 @@ function resumeRun(){
       dmg:cpNum(cm0.dmg, cmdef.dmg, 0, 1000), col:cmdef.col, xp:14,
       rot:cpNum(cm0.rot, 0, -1e4, 1e4), tcd:cpNum(cm0.tcd, 0, 0, 100),
       timer:cpNum(cm0.timer, 1.6, 0, 100), hurt:cpNum(cm0.hurt, 0, 0, 10),
-      shootT:cpNum(cm0.shootT, 0, 0, 100), dead:false, boss:false, elite:true, mini:true,
+      shootT:cpNum(cm0.shootT, 1.6, 0.2, 100), dead:false, boss:false, elite:true, mini:true,
       shoot:true, bossDef:cmdef
     });
   }
-  if (!cpb){
-    var cpw = cpObj(cp.bossWarn);
-    if (cpw && typeof cpw.key === 'string' && G.bossWaveDone !== G.wave){
-      var wbdef = null;
-      for (var wbk=0; wbk<BDEF.length; wbk++){ if (BDEF[wbk].key === cpw.key){ wbdef = BDEF[wbk]; break; } }
-      if (wbdef){
-        G.bossWarn = {
-          t:cpNum(cpw.t, 3, 0, 3), def:wbdef,
-          ang:cpNum(cpw.ang, 0, -10, 10), rad:cpNum(cpw.rad, 600, 0, 1e5), k:cpNum(cpw.k, 1, 0.01, 1e6)
-        };
-      }
+  var cpw = cpObj(cp.bossWarn);
+  if (cpw && typeof cpw.key === 'string' && G.bossWaveDone !== G.wave){
+    var wbdef = null;
+    for (var wbk=0; wbk<BDEF.length; wbk++){ if (BDEF[wbk].key === cpw.key){ wbdef = BDEF[wbk]; break; } }
+    /* 旧首领本体还在、且新预警就是另一只首领时，两者都恢复；
+       同一只则跳过，避免同一首领被本体+预警各生成一次 */
+    if (wbdef && (!cpb || cpw.key !== cpb.key)){
+      G.bossWarn = {
+        t:cpNum(cpw.t, 3, 0, 3), def:wbdef,
+        ang:cpNum(cpw.ang, 0, -10, 10), rad:cpNum(cpw.rad, 600, 0, 1e5), k:cpNum(cpw.k, 1, 0.01, 1e6)
+      };
     }
   }
   /* 读档保留本波异变：waveStart 的 endModifiers 会整体撤掉异变，撒手会让战力掉回基线、守点/毒圈/猎手消失。这里按存档值重放并重建实体。 */
   var rmods = Array.isArray(cp.mods) ? cp.mods : [];
   if (rmods.length){
-    /* waveStart 在续局时保留了 G.mods（上面 endModifiers 跳过），这里先清空再按存档重建，
-       避免同一异变被 push 两次、属性乘两遍 */
+    /* 关键：续局的玩家属性已经是“异变生效后”的终值（存档直接存了 player）。
+       这里如果为了恢复 HUD 再调 applyModifier，会把 storm/gravity/pact 等属性再乘一遍，
+       读档后射速、血量、易伤全翻倍。所以只重建 G.mods 与 st，不重放属性；
+       毒圈/猎手/守点的实体由下面的 cp.fx 精确接回。 */
     G.mods = [];
     for (var rmi=0; rmi<rmods.length; rmi++){
       var rm0 = rmods[rmi];
       /* 存档里的 mods 可能被写坏（null / 字符串 / 不存在的 id）：直接读 .id 就会抛 */
-      if (!rm0 || typeof rm0 !== 'object') continue;
+      if (!rm0 || typeof rm0 !== 'object' || typeof rm0.id !== 'string') continue;
       var rdef = null;
       for (var rmk=0; rmk<MODS.length; rmk++){ if (MODS[rmk].id === rm0.id){ rdef = MODS[rmk]; break; } }
       if (!rdef) continue;
-      var rbefore = G.mods.length;
-      applyModifier(rdef);
-      if (G.mods.length > rbefore && rmods[rmi].st){
-        /* 存档里的状态值优先（reso 的系别、计时器等），但只认有限数，NaN 不许进 */
-        var rst = G.mods[G.mods.length-1].st, rsrc = rm0.st;
-        if (!rsrc || typeof rsrc !== 'object') rsrc = {};
-        for (var rk in rsrc){
-          var rv = rsrc[rk];
-          if (typeof rv === 'number'){ if (isFinite(rv)) rst[rk] = rv; }
-          else if (typeof rv === 'string') rst[rk] = rv;
-        }
-      }
+      var rst = cpObj(rm0.st) || {};
+      ensureModSt(rst);
+      if (rst._ok) delete rst._ok;
+      /* reso 的系别是枚举字符串，必须保证存在，否则同系权重/保底会读到 undefined */
+      if (rdef.id === 'reso' && typeof rst.school !== 'string') rst.school = 'ball';
+      G.mods.push({id:rdef.id, name:rdef.name, tip:rdef.tip, st:rst});
     }
     G.modState = {};
+    G.modCache = null;
+    G._mnC = null; G._wmC = null;
     refreshModFlags();
   }
   G.resuming = false;
@@ -2251,19 +2309,53 @@ function resumeRun(){
   var cfx = cpObj(cp.fx);
   if (cfx){
     var cz2 = cpObj(cfx.zone);
-    if (cz2 && G.zone){
+    if (cz2){
+      /* v133 改成“不重放 applyModifier”后，G.zone 不会再被创建；这里必须先用存档字段
+         把实体重建出来，否则刷新一下毒圈就消失，G.mods 还显示着“收缩毒圈”。 */
+      if (!G.zone){
+        var zr0 = cpNum(cz2.r0, cpNum(cz2.r, 900, 60, 1e5), 60, 1e5);
+        G.zone = {x:cpNum(cz2.x, G.player.x, -1e5, 1e5), y:cpNum(cz2.y, G.player.y, -1e5, 1e5),
+                  r:zr0, r0:zr0, min:Math.min(210, Math.min(VW,VH)*0.3), t:0, speed:1};
+      }
       G.zone.x = cpNum(cz2.x, G.zone.x, -1e5, 1e5); G.zone.y = cpNum(cz2.y, G.zone.y, -1e5, 1e5);
       G.zone.r = cpNum(cz2.r, G.zone.r, 60, 1e5); G.zone.r0 = cpNum(cz2.r0, G.zone.r0, 60, 1e5);
       G.zone.t = cpNum(cz2.t, G.zone.t, 0, 1e4); G.zone.speed = cpNum(cz2.speed, G.zone.speed, 0.1, 10);
     } else if (!cz2) G.zone = null;
     var ch2 = cpObj(cfx.hunter);
-    if (ch2 && G.hunter){
+    if (ch2){
+      if (!G.hunter) G.hunter = {x:cpNum(ch2.x, G.player.x, -1e5, 1e5), y:cpNum(ch2.y, G.player.y, -1e5, 1e5), r:22, spd:205, tcd:0, grow:0};
       G.hunter.x = cpNum(ch2.x, G.hunter.x, -1e5, 1e5); G.hunter.y = cpNum(ch2.y, G.hunter.y, -1e5, 1e5);
       G.hunter.tcd = cpNum(ch2.tcd, G.hunter.tcd, 0, 1e4); G.hunter.grow = cpNum(ch2.grow, G.hunter.grow, 0, 1e4);
     } else if (!ch2) G.hunter = null;
     var cho2 = cpObj(cfx.hold);
-    if (cho2 && G.hold){ G.hold.x = cpNum(cho2.x, G.hold.x, -1e5, 1e5); G.hold.y = cpNum(cho2.y, G.hold.y, -1e5, 1e5); G.hold.r = cpNum(cho2.r, G.hold.r, 40, 1000); G.hold.out = cpNum(cho2.out, G.hold.out, 0, 1e4); G.hold.warn = cpNum(cho2.warn, G.hold.warn, 0, 1e4); G.hold.done = !!cho2.done; }
+    if (cho2){
+      if (!G.hold){
+        G.hold = {x:cpNum(cho2.x, G.player.x, -1e5, 1e5), y:cpNum(cho2.y, G.player.y, -1e5, 1e5),
+                  r:cpNum(cho2.r, Math.min(165, Math.min(VW,VH)*0.34), 40, 1000), out:0, warn:0, done:false};
+      }
+      G.hold.x = cpNum(cho2.x, G.hold.x, -1e5, 1e5); G.hold.y = cpNum(cho2.y, G.hold.y, -1e5, 1e5);
+      G.hold.r = cpNum(cho2.r, G.hold.r, 40, 1000); G.hold.out = cpNum(cho2.out, G.hold.out, 0, 1e4);
+      G.hold.warn = cpNum(cho2.warn, G.hold.warn, 0, 1e4); G.hold.done = !!cho2.done;
+    }
     else if (!cho2) G.hold = null;
+  }
+  /* 老存档没有 cp.fx / cp.fx 字段为空，但 G.mods 里有 zone/hunter/hold：
+     按默认位置补建实体，避免旧档刷新后异变只剩一个名字。 */
+  if (!G.practice){
+    for (var rmi=0; rmi<G.mods.length; rmi++){
+      var rmod = G.mods[rmi];
+      if (rmod.id === 'zone' && !G.zone){
+        var zr1 = Math.min(1600, Math.min(VW,VH)*0.72);
+        G.zone = {x:G.player.x, y:G.player.y, r:zr1, r0:zr1, min:Math.min(210, Math.min(VW,VH)*0.3), t:0, speed:1};
+      }
+      if (rmod.id === 'hunter' && !G.hunter){
+        var ha2 = Math.random()*6.28;
+        G.hunter = {x:G.player.x+Math.cos(ha2)*700, y:G.player.y+Math.sin(ha2)*700, r:22, spd:205, tcd:0, grow:0};
+      }
+      if (rmod.id === 'hold' && !G.hold){
+        G.hold = {x:G.player.x, y:G.player.y, r:Math.min(165, Math.min(VW,VH)*0.34), out:0, warn:0, done:false};
+      }
+    }
   }
   /* 前面的 waveStart 与异变重放会顺手治一次血（waveStart 的波次治疗），
      读档应当是"精确回到存档那一刻"，所以最后再把生命拉回存档值 */
@@ -2282,6 +2374,11 @@ function resumeRun(){
   G.dpsW = cpNum(cp.dpsW, 0, 0, 1e6);
   /* 续局重建的守关塔要接回存档的剩余时间与血量，否则刷一次页面就白赚 50 秒 */
   if (G.gateDoneWave === G.wave) G.gate = null;
+  /* 旧版/边界情况：存档里有激活中的守关塔，但 waveStart 没有在本次波次重新生成它
+     （例如塔来自上一波的 pending 补刷），这里按存档剩余时间和血量补建，避免刷新直接丢掉守关。 */
+  if (!G.gate && cp.gate && typeof cp.gate.t === 'number' && cp.gate.t > 0 && G.gateDoneWave !== G.wave){
+    try{ spawnGate(); }catch(e){}
+  }
   if (G.gate && cp.gate && typeof cp.gate.t === 'number'){
     G.gate.t = Math.max(0.2, Math.min(G.gate.max, cp.gate.t));
     if (typeof cp.gate.hp === 'number' && isFinite(cp.gate.hp)){
@@ -2367,7 +2464,7 @@ function spawnWaveContent(){
      现在首领波也叠一对，但血量/伤害再砍一档，别让一局同时吃三个首领 */
   if (modOn('twin')){
     spawnTwinBosses(bossWave);
-    if (bossWave) comboToast('双生首领加入战场');
+    if (bossWave) comboToast(EN_LANG ? 'Twin minis joined the fight' : '双生小首领加入战场');
   }
   showModToast();
   tone(660, 0.12, 'sine', 0.05);
@@ -2384,7 +2481,7 @@ function applySpeedLabel(){
   var lock = !!(G && G.daily);
   b.disabled = lock;
   b.style.opacity = lock ? '0.45' : '';
-  b.title = lock ? '每日挑战固定 ×1' : '';
+  b.title = lock ? (EN_LANG ? 'Daily runs are fixed at ×1 speed' : '每日挑战固定 ×1') : '';
 }
 
 function setSpeed(v){
@@ -2405,7 +2502,7 @@ function setSpeed(v){
 
 function cycleSpeed(dir){
   if (!G) return;
-  if (G.daily){ toast('每日挑战固定 ×1 倍速'); return; }
+  if (G.daily){ toast(EN_LANG ? 'Daily runs are fixed at ×1 speed' : '每日挑战固定 ×1 倍速'); return; }
   var cur = G.speed || 1;
   var idx = 0, bestGap = 1e9;
   for (var i=0;i<SPEEDS.length;i++){
@@ -2429,14 +2526,17 @@ function modNames(limit){
   if (!cache || cache[key] === undefined){
     var out0 = [], seen = {};
     for (var j=0;j<G.mods.length;j++){
-      var nm = G.mods[j].name;
+      var nm = EN_LANG ? (enName('mods', G.mods[j].id) || G.mods[j].name) : G.mods[j].name;
       if (!seen[nm]) { seen[nm] = 1; out0.push(nm); }
     }
     cache = G._mnC = {};
     cache[key] = {all: out0.join(' · '), arr: out0};
   }
   var e = cache[key], out = e.arr;
-  if (limit && out.length > limit) return out.slice(0, limit).join(' · ') + ' 等' + out.length + '种';
+  if (limit && out.length > limit){
+    return out.slice(0, limit).join(' · ')
+      + (EN_LANG ? (' +' + (out.length - limit) + ' more') : (' 等' + out.length + '种'));
+  }
   return e.all;
 }
 
@@ -2629,6 +2729,10 @@ function endModifiers(){
   }
   G.mods = []; G.modState = {};
   G._mnC = null; G._wmC = null;
+  /* 上面那次 refreshModFlags 是按“旧异变还在”算的；清空后必须再算一次。
+     否则上一波的 armored/swift/famine 标志和金币倍率会漏到下一波，
+     持续整波加速/加血，直到下一次抽到异变才被覆盖。 */
+  G.modCache = null; refreshModFlags();
   G.hunter = null; G.zone = null; G.hold = null; G.meteors = [];
 }
 
@@ -2688,9 +2792,9 @@ function updateModifiers(dt){
       var z = G.zone;
       z.t += dt;
       z.r = Math.max(z.min, z.r0 - (z.r0 - z.min) * (G.waveT / G.waveLen));
-      if (dist2(p.x,p.y,z.x,z.y) > z.r*z.r){
-        /* 无敌帧（受击后/虚影异变）期间毒圈也不该扣血，否则"虚影"完全名不副实 */
-        if (p.invul > 0) continue;
+      if (dist2(p.x,p.y,z.x,z.y) > z.r*z.r && p.invul <= 0 && !G.practice){
+        /* 无敌帧（受击后/虚影异变）期间毒圈不扣血；这里不能用 continue，
+           否则这一帧后面的守点/陨石/雷链/猎手异变会被一起跳过。 */
         var zd = 9*dt*armorTaken(p.armor);
         p.hp -= zd;
         /* 毒圈也是伤害：不记进承伤，结算的「承受伤害/承伤每秒」就永远少一段 */
@@ -2701,9 +2805,10 @@ function updateModifiers(dt){
         if (p.hp <= 0){
           p.hp = 0;
           G.lastSrc = 'zone';
-          if (saveShield()) continue;
-          G.deathCause = '毒圈';
-          gameOver(); return;
+          if (!saveShield()){
+            G.deathCause = '毒圈';
+            gameOver(); return;
+          }
         }
       }
     }
@@ -2813,7 +2918,9 @@ function spawnTwinBosses(withBoss){
       type:'elite', x:p.x+Math.cos(ang)*rad, y:p.y+Math.sin(ang)*rad, r:b.r*0.8,
       hp:b.hp*hpK*G.diff.hpMul, hpMax:b.hp*hpK*G.diff.hpMul,
       spd:b.spd*1.1, dmg:b.dmg*dmgK, col:b.col, xp:14,
-      rot:0, tcd:0, timer:1.6, hurt:0, dead:false,
+      /* shoot:true 但没给 shootT，updateEnemies 里 e.shootT -= dt 得到 NaN，
+         两只双生小首领整局都不会开火。给一个首轮延迟。 */
+      rot:0, tcd:0, timer:1.6, hurt:0, dead:false, shootT:rnd(0.8,2.4),
       boss:false, elite:true, mini:true, shoot:true, bossDef:b
     };
     G.enemies.push(e);
@@ -2838,7 +2945,7 @@ function openShop(){
   /* waveStart 在进店前已经 pickModifiers 过一次；这里再掷会把 6/11/16… 波的异变翻倍。
      只有直接从其他入口打开商店且当前没有异变时才补掷。 */
   if (G.wave >= 6 && !G.practice && !G.resuming && !(G.mods && G.mods.length)) pickModifiers();
-  if (G.wave === 56) toast('活动区开始收缩，边界逼近');
+  /* 波 56 的收缩提示已统一在 waveStart 里发，进店这里不再重发一遍 */
   G.state = 'shop';
   JOY.active = false; JOY.dx = 0; JOY.dy = 0;
   document.getElementById('shopKicker').textContent = (EN_LANG
@@ -2868,7 +2975,15 @@ function shopPrice(it){
 }
 
 function shopMaxed(it){
-  return !!(it && it.max && G && G.player && (G.player.pierce || 0) >= it.max);
+  if (!it || !it.max || !G || !G.player) return false;
+  var p = G.player;
+  /* 以前统一拿 pierce 和 max 比：穿透买到 4 层后，冲击/灼烧/幸运这些 max=4 的商品
+     会被一起判成已满层，直接从商店消失。每个商品要按自己的层数算。 */
+  if (it.id === 'ap') return (p.pierce || 0) >= it.max;
+  if (it.id === 'shock') return (p.shock || 0) >= it.max;
+  if (it.id === 'aura') return (p.aura || 0) >= it.max;
+  if (it.id === 'luck') return (p.luck || 0) >= it.max * 0.06 - 1e-9;
+  return false;
 }
 function rollShop(keepLocks){
   var pool = SHOP_POOL.filter(function(it0){ return !shopMaxed(it0); });
@@ -3067,7 +3182,7 @@ function buyAllShop(maxN){
     var opts = [];
     for (var i=0; i<shopItems.length; i++){
       var s2 = shopItems[i];
-      if (s2 && !s2.sold) opts.push({p: s2.price, k: 0, it: s2});
+      if (s2 && !s2.sold && !shopMaxed(s2.def)) opts.push({p: s2.price, k: 0, it: s2});
     }
     var ns = G.swords || 0;
     if (ns < 3) opts.push({p: 70 + ns*80, k: 1});
@@ -3378,12 +3493,18 @@ function updateGate(dt){
   if (!G.gate) return;
   var g = G.gate;
   if (g.e.dead || g.e.hp <= 0){
+    if (g.e && G.enemies.indexOf(g.e) >= 0) G.enemies.splice(G.enemies.indexOf(g.e), 1);
+    GRID.map = null;
     G.gate = null; G.gateDoneWave = G.wave; G.coresBonus += 2; coinAdd(60);
     toast('守关达成 · 星核 +2，金币 +60');
     return;
   }
   g.t -= dt;
   if (g.t <= 0){
+    /* 超时后塔必须从场上撤掉：只把 G.gate 置空会让这只会站桩的塔继续占敌人上限，
+       后面几波的刷怪被它卡住，玩家还对着一个没有奖励的塔白打。 */
+    if (g.e && G.enemies.indexOf(g.e) >= 0) G.enemies.splice(G.enemies.indexOf(g.e), 1);
+    GRID.map = null;
     G.gate = null;
     G.gateDoneWave = G.wave;
     /* 狂暴按"本波"生效：当场这批先加速，之后本波新刷的怪也要吃到（见 spawnEnemy） */
@@ -3472,7 +3593,7 @@ function startPractice(){
   spawnDummies();
   toast(EN_LANG ? 'Practice · from wave 20, infinite HP, test DPS on the dummy'
                 : '练习场 · 20 波及之后再战，无限生命，中央假人测 DPS');
-  hint('练习场不计星核与战绩；底部显示近 3 秒实测 DPS', 6500);
+  hint(EN_LANG ? 'Practice: no Cores or records; bottom shows measured 3s DPS' : '练习场不计星核与战绩；底部显示近 3 秒实测 DPS', 6500);
 }
 
 /* --- 敌人 --- */
@@ -3543,6 +3664,7 @@ function updateEnemies(dt){
       if (e.tcd <= 0){
         e.tcd = e.boss ? 1.1 : 1.0;
         burst(p.x, p.y, P.red, 110, 6);
+        if (e.boss){ G._lastBossDef = e.bossDef || G._lastBossDef; G._lastBossPhase = e.phase || 1; }
         if (damagePlayer(e.dmg, e.boss ? 'boss' : e.type)) return;
       }
     }
@@ -3677,7 +3799,9 @@ function update(dt){
   GRID.map = null;
   G.frameSeq = (G.frameSeq || 0) + 1;
   updateGuard(dt);
-  if (G.bossWarn){
+  /* 商店/选卡/暂停时 update 仍会被调用：首领预警不能在这时继续倒数，
+     否则玩家还在看商店，首领已经在界面背后落地并开始攻击。 */
+  if (G.state === 'playing' && G.bossWarn){
     G.bossWarn.t -= dt;
     if (G.bossWarn.t <= 0) spawnBossNow(G.bossWarn);
   }
@@ -5627,6 +5751,7 @@ function _locMsgRaw(text){
   if (text === '支线达成 · 增伤 +12%，金币 +40') return 'Side quest done · +12% damage, +40 Gold';
   if ((m = text.match(/^地貌变化 · (.*)$/))) return 'Terrain shift · ' + m[1];
   if ((m = text.match(/^继续 · 第 (\d+) 波$/))) return 'Continue · wave ' + m[1];
+  if ((m = text.match(/^每日挑战 (.+)$/))) return 'Daily challenge · ' + m[1];
   if ((m = text.match(/^进化：(.*)$/))) return 'Evolution: ' + m[1];
   if ((m = text.match(/^质变 · (.*)$/))) return 'Ascension · ' + m[1];
   if ((m = text.match(/^帧率偏低 · 本段已自动降到 ×(.*)$/))) return 'Low FPS · auto speed ×' + m[1];
@@ -6059,7 +6184,7 @@ function renderBuild(){
     var gap = 0;
     for (var nn=0; nn<ev3.need.length; nn++){
       var have2 = G.stacks[ev3.need[nn]] || 0;
-      var miss = ev3.req - have2;
+      var miss = evoNeed(ev3) - have2;
       if (miss > gap) gap = miss;
     }
     if (gap > 0) nearEv.push({n: ev3.name, id: ev3.id, g: gap});
@@ -6995,7 +7120,7 @@ function renderCodex(){
     for (var ni2=0; ni2<ev2.need.length; ni2++){
       var nmn = ev2.need[ni2];
       for (var un2=0; un2<UPG.length; un2++) if (UPG[un2].id === nmn) nmn = UPG[un2].name;
-      needTxt.push(nmn + '×' + ev2.req);
+      needTxt.push(nmn + '×' + evoNeed(ev2));
     }
     ph += cardHTML('codex', (EN_LANG ? 'Evolved · ' : '进化 · ') + ev2.name, needTxt.join(' + '),
       {col: '#e8c87c', style: done2 ? '' : 'opacity:.55', zh: ev2._zh || ev2.name, en: enName('evo', ev2.id)});
@@ -7333,10 +7458,23 @@ var fpsTick = setInterval(function(){
 /* --- 升级卡 --- */
 var pendingPicks = [];
 
+/* 同系共鸣的说明写的是"质变只需 2 张"，但旧实现只降了同系质变计数，
+   进化（evo）门槛一直硬用 req=3，文案与玩法不一致。这里按共鸣系别把进化门槛降到 2 级。 */
+function evoNeed(ev){
+  var base = (ev && ev.req) || 3;
+  var rs = resoSchools();
+  if (!rs.length) return base;
+  for (var i=0;i<ev.need.length;i++){
+    var sc = SCHOOL_OF[ev.need[i]];
+    if (sc && rs.indexOf(sc) >= 0) return Math.max(2, base - 1);
+  }
+  return base;
+}
 function evoReady(ev){
   if (G.evoDone[ev.id]) return false;
+  var needLv = evoNeed(ev);
   for (var i=0;i<ev.need.length;i++){
-    if ((G.stacks[ev.need[i]] || 0) < ev.req) return false;
+    if ((G.stacks[ev.need[i]] || 0) < needLv) return false;
   }
   return true;
 }
@@ -7394,6 +7532,8 @@ function showUpgrade(){
   G.state = 'levelup';
   JOY.active = false; JOY.dx = 0; JOY.dy = 0;
   sfx('level');
+  /* 发牌瞬间落档：否则刷新时 checkpoint 还写着 needPick=false，三选一直接丢。 */
+  try{ saveCheckpoint(); }catch(e){}
   renderPicks(picks);
   showScreen('scrLevel');
   return true;
@@ -7460,7 +7600,7 @@ function pickScore(pk){
   for (var e2=0; e2<EVO.length; e2++){
     if (EVO[e2].need.indexOf(pk.def.id) >= 0 && !G.evoDone[EVO[e2].id]){
       var mxgap = 0;
-      for (var n2=0; n2<EVO[e2].need.length; n2++) mxgap = Math.max(mxgap, EVO[e2].req - (G.stacks[EVO[e2].need[n2]] || 0));
+      for (var n2=0; n2<EVO[e2].need.length; n2++) mxgap = Math.max(mxgap, evoNeed(EVO[e2]) - (G.stacks[EVO[e2].need[n2]] || 0));
       sc = Math.max(sc, 80 - mxgap*15);
     }
   }
@@ -7481,10 +7621,11 @@ function pickReason(pk){
     if (evd3.need.indexOf(pk.def.id) < 0 || G.evoDone[evd3.id]) continue;
     var mx = 0;
     for (var n3=0; n3<evd3.need.length; n3++){
-      mx = Math.max(mx, evd3.req - (G.stacks[evd3.need[n3]] || 0));
+      mx = Math.max(mx, evoNeed(evd3) - (G.stacks[evd3.need[n3]] || 0));
     }
     if (mx < bestGap){ bestGap = mx; bestName = evd3.name; }
   }
+  if (bestGap <= 0) return EN_LANG ? 'Evolve ready' : '可进化';
   if (bestGap <= 1) return EN_LANG ? 'Evolve · 1 lv left' : '进化差1级';
   if (bestGap <= 2) return EN_LANG ? ('Evolve · ' + bestGap + ' lv left') : ('进化差' + bestGap + '级');
   if (pk.def.school) return EN_LANG ? 'School sync' : '同系质变';
@@ -7517,7 +7658,7 @@ function renderPicks(picks){
         var gaps = [];
         for (var ni=0; ni<evd.need.length; ni++){
           var need = evd.need[ni];
-          var gn = evd.req - (G.stacks[need] || 0);
+          var gn = evoNeed(evd) - (G.stacks[need] || 0);
           if (gn > 0){
             var nm = need;
             for (var nu=0; nu<UPG.length; nu++) if (UPG[nu].id === need) nm = UPG[nu].name;
@@ -7535,7 +7676,7 @@ function renderPicks(picks){
     }
     html += '<button class="card' + (isEvo ? ' evo' : '') + (def.rare ? ' rare' : '') + '" data-i="' + c + '">'
       + '<span class="idx">' + (c+1) + '</span>'
-      + (c === bestIdx ? '<span class="rec">推荐</span>' : '')
+      + (c === bestIdx ? '<span class="rec">' + (EN_LANG ? 'TOP' : '推荐') + '</span>' : '')
       + '<div class="stack">' + stackTxt + '</div>'
       + '<h3>' + (def.rare ? '<span class="rTag">' + (EN_LANG ? 'RARE' : '稀有') + '</span>' : '') + def.name + (c === bestIdx ? ' <span class="recTag">' + recTxt + '</span>' : '') + '</h3>'
       + '<p>' + def.desc + '</p>'
@@ -7577,6 +7718,7 @@ function skipPicks(){
   /* 跳过只发金币、不结算溢出经验：exp 已经超过 expNext 时要立刻续升级链，
      否则经验挂账，要等下一颗晶体才连升，等于跳过就吞掉一级 */
   if (G.player.exp >= G.player.expNext) addExp(0);
+  try{ saveCheckpoint(); }catch(e){}   /* 跳过的金币和跳级进度立刻落档 */
 }
 
 function rerollPicks(){  if (G.state !== 'levelup' || G.rerolls <= 0) return;
@@ -7587,6 +7729,8 @@ function rerollPicks(){  if (G.state !== 'levelup' || G.rerolls <= 0) return;
   G.rerolls--;
   sfx('coin');
   renderPicks(picks);
+  /* 重抽次数是有限资源：刷新页面不能把次数回滚。 */
+  try{ saveCheckpoint(); }catch(e){}
 }
 
 function chooseUpgrade(i){
@@ -7625,7 +7769,7 @@ function chooseUpgrade(i){
       if (G.evoDone[eh.id] || G.evoHinted[eh.id]) continue;
       var ok = true;
       for (var en=0; en<eh.need.length; en++){
-        if ((G.stacks[eh.need[en]] || 0) < eh.req){ ok = false; break; }
+        if ((G.stacks[eh.need[en]] || 0) < evoNeed(eh)){ ok = false; break; }
       }
       if (ok){
         G.evoHinted[eh.id] = true;
@@ -7644,6 +7788,8 @@ function chooseUpgrade(i){
   if (G.player && G.player.level < LEVEL_CAP && G.player.exp >= G.player.expNext){
     try{ addExp(0); }catch(e){}
   }
+  /* 选择的强化/进化已经生效；立刻落档，避免刷新后卡牌和层数回滚。 */
+  try{ saveCheckpoint(); }catch(e){}
 }
 
 /* --- 结算 --- */
@@ -7863,7 +8009,7 @@ function gameOver(){
   }catch(e){}
   var core = settleRun();
   restoreRnd();
-  G.deathMods = G.mods ? G.mods.map(function(m){ return m.name; }) : [];
+  G.deathMods = G.mods ? G.mods.map(function(m){ return EN_LANG ? (enName('mods', m.id) || m.name) : m.name; }) : [];
 
   document.getElementById('overKicker').textContent = EN_LANG
     ? ((G.practice ? 'Practice · no Cores or records'
@@ -8730,8 +8876,11 @@ function reviveRun(){
     bx2.y = p.y + Math.sin(a)*700;
   }
   G.state = 'playing';
+  /* gameOver 里已经 releaseAwake；复活后必须重新申请，否则移动端会在续战中熄屏。 */
+  try{ keepAwake(); }catch(e){}
   try { sessionStorage.setItem('gz_live', '1'); } catch(e){}
-  try{ saveCheckpoint(false); }catch(e){}
+  /* 复活是一次性额度：立刻落盘，避免刷新后 revived/canRevive 回到旧值再领一次。 */
+  try{ saveCheckpoint(); }catch(e){}
   showScreen(null);
   toast('复活');
   sfx('revive');
@@ -8925,6 +9074,8 @@ function togglePause(){
     G.state = 'paused';
     renderBuild();
     showScreen('scrPause');
+    /* 暂停是玩家主动离开战斗：立刻落盘，避免崩溃/被系统杀掉后回到更早的存档。 */
+    try{ saveCheckpoint(); }catch(e){}
   } else if (G.state === 'paused'){
     G.state = 'playing';
     showScreen(null);
@@ -9218,6 +9369,9 @@ function restartRun(){
   S.shopLock = {}; try{ saveNow(); }catch(e){}
   if (G && G.daily){ startDaily(); return; }
   var wasP = !!(G && G.practice);
+  /* 主线重开必须立刻废掉旧续局点：结算页/暂停页重开后的 6 秒内刷新，
+     旧 checkpoint 仍可能把玩家拉回上一局。练习场保留主线续局点。 */
+  if (!wasP){ S.checkpoint = null; try{ saveNow(true); }catch(e){} }
   startRun(false);
   if (wasP){
     G.enemies = []; G.ebullets = []; G.bullets = []; G.gems = []; G.pickups = [];
@@ -9227,6 +9381,9 @@ function restartRun(){
     /* 练习场只测输出：继承个人周目会让敌人 HP/移速按周目加成，同一个假人读数前后不可比 */
     G.cycle = 1;
     waveStart();
+    /* 第 20 波开局会先弹波间商店；练习场重开也必须像首次进入一样直接关掉，
+       否则画面停在三格补给上，假人还没生成就被商店挡住。 */
+    if (G.state === 'shop') closeShop();
     /* 重开也要有假人：只在 startPractice 里生成，重开就只有 3 只小怪，底部 DPS 读数没目标可打 */
     spawnDummies();
     hint(EN_LANG ? 'Practice: no Cores or records; bottom shows measured 3s DPS' : '练习场不计星核与战绩；底部显示近 3 秒实测 DPS', 6500);
