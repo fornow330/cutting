@@ -627,11 +627,16 @@ function loadSave(){
     var nv = Number(S[nk]);
     S[nk] = (isFinite(nv) && nv >= 0) ? nv : 0;
   });
-  /* 元升级等级被写成字符串时，lv+1 会拼成 "91" 这种怪物等级 */
+  /* 元升级等级被写成字符串时，lv+1 会拼成 "91" 这种怪物等级。
+     v148：上限不是固定的 m.max——第 2 周目起 metaCap 会每档多 2 级；
+     这里仍按 base max 截断，会把玩家花星核买到的周目加层在刷新时悄悄删掉。 */
   if (!S.up || typeof S.up !== 'object' || Array.isArray(S.up)) S.up = {};
+  var _cycLoad = Math.min(1000, Math.max(1, Math.floor(Number(S.set && S.set.cycle) || 1)));
+  if (!isFinite(_cycLoad)) _cycLoad = 1;
   for (var _mi2 = 0; _mi2 < META.length; _mi2++){
     var _m2 = META[_mi2], _uv = Number(S.up[_m2.id]);
-    S.up[_m2.id] = (isFinite(_uv) && _uv >= 0) ? Math.min(_m2.max, Math.floor(_uv)) : 0;
+    var _capUp = _m2.max + (_cycLoad - 1) * 2;
+    S.up[_m2.id] = (isFinite(_uv) && _uv >= 0) ? Math.min(_capUp, Math.floor(_uv)) : 0;
   }
   /* 首领讨伐标记只认真正的 true/1，"false" 字符串会把「首领终结者」白送出去 */
   if (!S.stats.bosses || typeof S.stats.bosses !== 'object' || Array.isArray(S.stats.bosses)) S.stats.bosses = {};
@@ -6394,7 +6399,10 @@ function renderMenu(){
       if (ms3 && ms3.parentNode) ms3.parentNode.insertBefore(bd3, ms3.nextSibling);
     }
     var td = todayKey();
-    var tdy = S.today && S.today.d === td ? S.today : null;
+    /* v148：S.today 每天都会初始化成 0/0/0，只看对象存在会把“今天还没打”
+       显示成“今日最佳：第 0 波 / 击杀 0”。至少有一局或一次击杀才算有战绩。 */
+    var tdy = (S.today && S.today.d === td && ((S.today.runs || 0) > 0 || (S.today.wave || 0) > 0 || (S.today.kills || 0) > 0))
+      ? S.today : null;
     bd3.textContent = tdy
       ? (EN_LANG ? ('Today best: wave ' + tdy.wave + ' · ' + fmt(tdy.kills || 0) + ' kills')
                  : ('今日最佳：第 ' + tdy.wave + ' 波 / 击杀 ' + fmt(tdy.kills || 0)))
