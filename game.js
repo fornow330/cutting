@@ -6544,7 +6544,15 @@ function renderMenu(){
 
 function diffSuggest(){
   if (!S.runs || S.runs.length < 3) return '';
-  var recent = S.runs.slice(0, 5), sum = 0;
+  /* v147：只拿当前难度的最近几局做判断。混入地狱/休闲局再套普通难度基准，
+     会出现"最近 5 局平均 12 波，建议降档"这类完全看错样本的建议。 */
+  var recent = [], i0;
+  for (i0 = 0; i0 < S.runs.length && recent.length < 5; i0++){
+    var r0d = S.runs[i0];
+    if (runDiffKey(r0d, '__none') === S.diff) recent.push(r0d);
+  }
+  if (recent.length < 3) return '';
+  var sum = 0;
   for (var i=0;i<recent.length;i++) sum += recent[i].w;
   var avg = sum / recent.length;
   var base = {easy:10, normal:18, inferno:48}[S.diff] || 18;
@@ -8580,8 +8588,9 @@ function gameOver(){
   document.getElementById('stWave').textContent = G.wave;
   document.getElementById('stKill').textContent = fmt(G.kills);
   document.getElementById('stLv').textContent = p.level;
-  /* 主线本局已 unshift 到 S.runs[0]；每日/练习不写 S.runs，不能也切掉第 1 条 */
-  var histT = (S.runs || []).slice((G.practice || G.daily) ? 0 : 1, 6);
+  /* 主线本局已 unshift 到 S.runs[0]；每日/练习不写 S.runs，不能也切掉第 1 条。
+     v147：每日/练习也不该拿主线战绩做趋势基准——那是别的难度/别的模式，箭头会指反。 */
+  var histT = (G.practice || G.daily) ? [] : (S.runs || []).slice(1, 6);
   trendMark('stTimeTr', Math.floor(G.time), histT, 't');
   trendMark('stWaveTr', G.wave, histT, 'w');
   trendMark('stKillTr', G.kills, histT, 'k');
@@ -8597,8 +8606,9 @@ function gameOver(){
   }
   var curDiffName = (G.diff && G.diff.name) || '普通';
   var curDk = (G.diff && G.diff.key) || 'normal';
-  /* 比的是难度键不是显示名：中英文模式下历史记录的 d 是各自语言的名字，按名比对会永远匹配不上 */
-  var others = (S.runs || []).slice((G.practice || G.daily) ? 0 : 1).filter(function(r){
+  /* 比的是难度键不是显示名：中英文模式下历史记录的 d 是各自语言的名字，按名比对会永远匹配不上。
+     v147：每日/练习不是主线局，不能拿主线同难度中位数冒充本模式对比。 */
+  var others = (G.practice || G.daily) ? [] : (S.runs || []).slice(1).filter(function(r){
     return runDiffKey(r, '__none') === curDk;
   });
   if (others.length >= 3){
@@ -10220,7 +10230,7 @@ function exportSaveObj(statOnly){
            monKills: S.monKills, bossBook: S.bossBook, modSeen: S.modSeen, modBest: S.modBest,
            ach: S.ach, achPaid: S.achPaid, quests: S.quests,
            today: S.today, streak: S.streak, charBest: S.charBest, coreEarned: S.coreEarned,
-           partial: 1 };
+           dailyHist: S.dailyHist, partial: 1 };
 }
 function downloadSaveText(txt, statOnly){
   var nm = (EN_LANG ? 'horde-tide-' : '怪潮幸存者-')
@@ -10241,7 +10251,7 @@ function importSaveObject(obj){
   if (obj.v === undefined) obj.v = 2;
   if (obj.partial || (obj.stats && obj.core === undefined && obj.set === undefined)){
     var keys = ['stats','runs','runsCap','best','bestCy','bestByDiff','gradeByDiff','cycBest','monKills','bossBook','modSeen','modBest','ach','achPaid','quests',
-                'today','streak','charBest','coreEarned'];
+                'today','streak','charBest','coreEarned','dailyHist'];
     var _impAchKeys = [];
     for (var ki2=0; ki2<keys.length; ki2++){
       var kk2 = keys[ki2], vv2 = obj[kk2];
@@ -10249,6 +10259,13 @@ function importSaveObject(obj){
       if (kk2 === 'ach' && vv2 && typeof vv2 === 'object' && !Array.isArray(vv2)){
         S.ach = S.ach || {};
         for (var ak2 in vv2){ if (vv2[ak2]){ S.ach[ak2] = true; _impAchKeys.push(ak2); } }
+        continue;
+      }
+      /* v147：achPaid 不能整块覆盖。只导战绩时本机已有成就不在导入文件里，
+         覆盖后这些成就变成"已解锁但未领奖"，checkAch 会把本机奖励再发一遍。 */
+      if (kk2 === 'achPaid' && vv2 && typeof vv2 === 'object' && !Array.isArray(vv2)){
+        S.achPaid = S.achPaid || {};
+        for (var ap2 in vv2){ if (vv2[ap2]) S.achPaid[ap2] = true; }
         continue;
       }
       S[kk2] = vv2;
