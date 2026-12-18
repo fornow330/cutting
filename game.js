@@ -877,14 +877,20 @@ function loadSave(){
     if (typeof _r0.dk !== 'string') _r0.dk = 'normal';
     if (typeof _r0.c !== 'string') _r0.c = '—';
   }
-  /* 每日榜历史：字符串日期/坏数值会让战绩页的 7 日曲线画出 NaN 高度 */
+  /* 每日榜历史：字符串日期/坏数值会让战绩页的 7 日曲线画出 NaN 高度；
+     导入/手改档还可能出现同一天两条，曲线和“已存 N 天”会重复计数。
+     这里按日期合并，保留当天的最高波次。 */
   if (!Array.isArray(S.dailyHist)) S.dailyHist = [];
-  for (var _dh = S.dailyHist.length - 1; _dh >= 0; _dh--){
+  var _dhKeys = {}, _dhClean = [];
+  for (var _dh = 0; _dh < S.dailyHist.length; _dh++){
     var _dhe = S.dailyHist[_dh];
-    if (!_dhe || typeof _dhe !== 'object' || !dayKeyValid(_dhe.d)){ S.dailyHist.splice(_dh,1); continue; }
+    if (!_dhe || typeof _dhe !== 'object' || !dayKeyValid(_dhe.d)) continue;
     var _dhb = Number(_dhe.best);
     _dhe.best = (isFinite(_dhb) && _dhb >= 0) ? _dhb : 0;
+    if (_dhKeys[_dhe.d]){ _dhKeys[_dhe.d].best = Math.max(_dhKeys[_dhe.d].best || 0, _dhe.best); continue; }
+    _dhKeys[_dhe.d] = _dhe; _dhClean.push(_dhe);
   }
+  S.dailyHist = _dhClean;
   S.dailyHist.sort(function(a2,b2){ return a2.d < b2.d ? 1 : (a2.d > b2.d ? -1 : 0); });
   if (S.dailyHist.length > 30) S.dailyHist.length = 30;
   /* 分难度评级只认 C/B/A/S：坏档写进来的小写/数字会让战绩页显示空白，且永远升不了级 */
@@ -897,6 +903,9 @@ function loadSave(){
   var _nf = function(o, key, dflt){ if (typeof o[key] !== 'number' || !isFinite(o[key])) o[key] = dflt; };
   _nf(S.set, 'cycle', 1); _nf(S.set, 'speed', 1); _nf(S.set, 'volHit', 0.8);
   if (S.set.cycle < 1) S.set.cycle = 1;
+  /* 第 50 波结算时 set.cycle 会先加到下一周目，但 bestCy 只按本局的 G.cycle 算，
+     结算页“已解锁第 2 周目”而战绩页“最高周目”还停在 1。读档时也把旧档补齐。 */
+  if (S.bestCy < S.set.cycle) S.bestCy = S.set.cycle;
   /* 倍速只认面板能选的四档，否则 HUD 会显示 ×99 且与降速逻辑打架 */
   if ([0.5,1,2,3,5,10].indexOf(S.set.speed) < 0) S.set.speed = 1;
   /* 震动强度按钮只有 1/2/3 三档，非法值会让设置页三个按钮全不亮 */
@@ -2896,7 +2905,11 @@ var SPEEDS = [0.5,1,2,3,5,10];
 function applySpeedLabel(){
   var b = document.getElementById('btnSpeed');
   if (!b) return;
-  b.textContent = '×' + ((G && G.speed) || (S && S.set.speed) || 1);
+  var base = (G && G.speed) || (S && S.set.speed) || 1;
+  /* 低帧率自动降速时实际步长按 sp 限流，但 G.speed 仍是玩家点的 ×5；
+     按钮只显示 ×5、旁边又写“已降速 ×3”会自相矛盾。这里优先显示实际生效值。 */
+  if (G && G.slowSp && G.slowSp < base) base = G.slowSp;
+  b.textContent = '×' + base;
   /* 每日挑战锁 ×1：按钮和快捷键都关掉，避免玩家点了没反应还以为卡了 */
   var lock = !!(G && G.daily);
   b.disabled = lock;
@@ -8476,7 +8489,9 @@ function settleRun(){
   if (!G.daily && S.runs && S.runs[0] && S.runs[0].ts > Date.now() - 86400000) S.runs[0].core = core;
   if (!G.daily && G.wave > S.best.wave) S.best.wave = G.wave;
   /* 最高周目必须单独记：战绩只留最近 30 局，被截断后从 runs 里算就会倒退 */
-  if (!G.daily) S.bestCy = Math.max(S.bestCy || 1, G.cycle || 1);
+  /* 第 50 波会先把 set.cycle 推到下一周目；bestCy 要跟解锁后的周目一致，
+     否则结算页说“已解锁第 2 周目”，战绩页仍写“最高周目 1”。 */
+  if (!G.daily) S.bestCy = Math.max(S.bestCy || 1, G.cycle || 1, (S.set && S.set.cycle) || 1);
   if (!G.daily && G.time > S.best.time) S.best.time = G.time;
   if (!G.daily && G.kills > S.best.kills) S.best.kills = G.kills;
   var _dpsSum = 0, _dpsN = 0;
@@ -11147,15 +11162,21 @@ function frame(ts){
   if (fpsNow < 30) maxSp = 1;
   if (sp > maxSp){
     sp = maxSp;
-    if (G) G.slowNote = (EN_LANG ? 'Speed ×' : '已降速 ×') + sp;
+    if (G){
+      G.slowNote = (EN_LANG ? 'Speed ×' : '已降速 ×') + sp;
+      if (G.slowSp !== sp){ G.slowSp = sp; applySpeedLabel(); }
+    }
     var nowMs = PNow();
     /* 只提示一次，之后靠 HUD 的慢速标记；否则卡顿时会反复弹 */
     if (!window.__autoSpT || nowMs - window.__autoSpT > 20000){
       window.__autoSpT = nowMs;
       toast(EN_LANG ? ('Low FPS · auto speed set to ×' + sp) : ('帧率偏低 · 本段已自动降到 ×' + sp));
     }
-  } else if (G && G.slowNote && sp === (G.speed || 1)){
-    G.slowNote = '';  /* 帧率回来了就把"已降速"标记擦掉 */
+  } else {
+    if (G && G.slowSp){ G.slowSp = 0; applySpeedLabel(); }
+    if (G && G.slowNote && sp === (G.speed || 1)){
+      G.slowNote = '';  /* 帧率回来了就把"已降速"标记擦掉 */
+    }
   }
   if (sp === 1){
     try {
