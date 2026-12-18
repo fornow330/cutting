@@ -2189,7 +2189,7 @@ function saveCheckpoint(persist, force){
       /* 选卡中被刷新/切后台，卡片不存就永久作废：记一个待选标记，续局重新发牌 */
       needPick: G.state === 'levelup',
       gateDoneWave: G.gateDoneWave || 0, enrageW: G.enrageW || 0,
-      gate: (G.gate && G.gate.e && G.gate.e.hp > 0) ? {t:G.gate.t, max:G.gate.max, hp:G.gate.e.hp} : null,
+      gate: (G.gate && G.gate.e && G.gate.e.hp > 0) ? {t:G.gate.t, max:G.gate.max, hp:G.gate.e.hp, x:G.gate.e.x, y:G.gate.e.y} : null,
       /* 首领本体必须入档：只存 bossWaveDone 不够，刷新时 boss 还活着但副本不在，
          waveStart 会重新 spawn 一只满血首领，等于刷新白重置整场首领战 */
       boss: (G.boss && !G.boss.dead) ? {
@@ -2715,7 +2715,13 @@ function resumeRun(){
       /* t=0 也是真实状态（塔刚好超时/将超时）：不能过滤 0。
          cpNum 同时兜住字符串/NaN，否则 Math.min 会把塔的倒计时写成 NaN。 */
       G.gate.t = cpNum(cpg.t, G.gate.max, 0, G.gate.max);
-      if (G.gate.e) G.gate.e.hp = cpNum(cpg.hp, G.gate.e.hpMax, 1, G.gate.e.hpMax);
+      if (G.gate.e){
+        G.gate.e.hp = cpNum(cpg.hp, G.gate.e.hpMax, 1, G.gate.e.hpMax);
+        /* 守关塔是站桩实体：旧档只存了血量/倒计时，刷新后 spawnGate 会在玩家附近随机重生成一座，
+           位置一换等于白送一段安全距离。这里把存档里的坐标接回来（旧档没有 x/y 时保持新生成点）。 */
+        G.gate.e.x = cpNum(cpg.x, G.gate.e.x, -1e5, 1e5);
+        G.gate.e.y = cpNum(cpg.y, G.gate.e.y, -1e5, 1e5);
+      }
     }
   }
   /* 普通怪快照：waveStart 会重刷本波若干小怪，先把刚生成的普通怪撤掉，再按存档
@@ -3499,7 +3505,7 @@ function renderShop(){
        原来只按当前这一把的价算一次，标“全买 4 件需 189”，真点下去扣 569 */
     var allPrices = [];
     for (var pi0=0; pi0<shopItems.length; pi0++){
-      if (shopItems[pi0] && !shopItems[pi0].sold){ sumAll += shopItems[pi0].price; nAll++; allPrices.push(shopItems[pi0].price); }
+      if (shopItems[pi0] && !shopItems[pi0].sold && !shopMaxed(shopItems[pi0].def)){ sumAll += shopItems[pi0].price; nAll++; allPrices.push(shopItems[pi0].price); }
     }
     var nsb = G.swords || 0;
     for (var sb0=nsb; sb0<3; sb0++){ var spb0 = 70 + sb0*80; sumAll += spb0; nAll++; allPrices.push(spb0); }
@@ -3645,7 +3651,7 @@ function buyAllShop(maxN){
   if (!G || G.state !== 'shop') return;
   var limit = (typeof maxN === 'number' && maxN > 0) ? maxN : 999;
   /* 强化卡、飞剑、淬锋统一进候选，按现价从低到高，能买就买；飞剑每买一把价会涨，所以一轮一轮算 */
-  var done = 0, spent = 0, rounds = 0;
+  var done = 0, spent = 0, rounds = 0, hadOpts = false;
   while (rounds++ < 10 && done < limit){
     var opts = [];
     for (var i=0; i<shopItems.length; i++){
@@ -3656,6 +3662,7 @@ function buyAllShop(maxN){
     if (ns < 3) opts.push({p: 70 + ns*80, k: 1});
     else if (!G.swordDmg && (G.shopSwordsAtOpen || 0) >= 3) opts.push({p: 220, k: 2});
     if (!opts.length) break;
+    hadOpts = true;
     opts.sort(function(a,b){ return a.p - b.p; });
     var pick = null;
     for (var j=0; j<opts.length; j++){ if (coinNow() >= opts[j].p){ pick = opts[j]; break; } }
@@ -3678,7 +3685,14 @@ function buyAllShop(maxN){
     done++; spent += pick.p;
   }
   renderShop();
-  if (!done){ toast(EN_LANG ? 'Not enough Gold' : '金币不足'); return; }
+  if (!done){
+    /* 一件都没买不等于金币不够：商店已经售罄/全部满层时也走这里，
+       继续提示“金币不足”会让玩家以为自己钱不够，实际是货架空了 */
+    toast(hadOpts
+      ? (EN_LANG ? 'Not enough Gold' : '金币不足')
+      : (EN_LANG ? 'Shop is sold out' : '本店已无货可买'));
+    return;
+  }
   /* 单件购买每次都会落档，一键全买却只在关店时存：买完立刻关页/切后台会回滚金币和商品 */
   try{ saveCheckpoint(); }catch(e){}
   toast(EN_LANG ? ('Bought ' + done + ' · spent ' + fmt(spent) + ' Gold') : ('已买 ' + done + ' 项 · 花费 ' + fmt(spent) + ' 金币'));
