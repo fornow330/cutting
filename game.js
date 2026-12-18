@@ -2878,6 +2878,22 @@ function resumeRun(){
   toast(EN_LANG ? ('Resumed · wave ' + G.wave) : ('继续 · 第 ' + (G.wave) + ' 波'));
 }
 
+/* 续局是外来/旧版存档最可能出异常的一条路径：损坏字段不应把整个页面卡死，
+   失败时清掉这个续局点回主菜单，至少还能开新局。 */
+function safeResumeRun(){
+  try{ resumeRun(); }
+  catch(err){
+    try{ console.error(err); }catch(_){}
+    try{ S.checkpoint = null; S.autoResume = false; saveNow(true); }catch(_){}
+    try{
+      G = newGame();
+      G.state = 'menu';
+      applySpeedLabel(); renderMenu(); showScreen('scrMenu');
+    }catch(_){}
+    try{ toast(EN_LANG ? 'Save could not be resumed — returned to menu' : '存档无法恢复，已返回主菜单'); }catch(_){}
+  }
+}
+
 /* 悬赏精英：每波随机来一只强化精英，击杀给金币与星核；走丢/超时不给 */
 function spawnBounty(){
   if (G.training || G.practice) return;
@@ -3552,7 +3568,10 @@ function renderShop(){
     var i = ordr[oq];
     var s2 = shopItems[i], d = s2.def;
     var isLk = !!(S.shopLock && S.shopLock[d.id]);
-    var can = coinNow() >= s2.price && !s2.sold;
+    /* 满层商品即使还没打上 sold（旧续局/异常商品）也不能再显示成可购买，
+       否则玩家点下去只会收到“已满层”，行内价格与全买按钮的口径也不一致。 */
+    var isMaxed2 = shopMaxed(d);
+    var can = coinNow() >= s2.price && !s2.sold && !isMaxed2;
     var extra = s2.price - (d.base || 0);
     var pct2 = Math.round(extra / (d.base || 1) * 100);
     var priceNote = d.base
@@ -3570,6 +3589,7 @@ function renderShop(){
       + ';color:' + (isLk ? '#e8c87c' : '#7d938b') + ';border-radius:6px;font-size:11px;padding:0 6px;margin-left:4px;cursor:pointer">'
       + (isLk ? '🔒' : '🔓') + '</button>'
       + (s2.sold ? ('<button class="buy" disabled>' + (EN_LANG ? 'Owned ✓' : '已购 ✓') + '</button>')
+                 : isMaxed2 ? ('<button class="buy" disabled>' + (EN_LANG ? 'Maxed' : '已满层') + '</button>')
                  : '<button class="buy" data-shop="' + i + '"' + (can ? '' : ' disabled') + '>' + fmt(s2.price)
                    + (can ? '' : '<span style="display:block;font-size:9px;line-height:1.1;opacity:.65;font-weight:400">'
                      + (EN_LANG ? (fmt(s2.price - coinNow()) + ' short') : ('还差 ' + fmt(s2.price - coinNow()))) + '</span>')
@@ -3632,7 +3652,7 @@ function renderShop(){
     var cnt2 = 0, minP = Infinity;
     for (var bi2=0; bi2<shopItems.length; bi2++){
       var it2 = shopItems[bi2];
-      if (it2 && !it2.sold){ cnt2++; if (it2.price < minP) minP = it2.price; }
+      if (it2 && !it2.sold && !shopMaxed(it2.def)){ cnt2++; if (it2.price < minP) minP = it2.price; }
     }
     var ns2 = G.swords || 0;
     if (ns2 < 3){ cnt2++; var sp2 = 70 + ns2*80; if (sp2 < minP) minP = sp2; }
@@ -6570,7 +6590,9 @@ function renderMenu(){
   if (rsv){
     /* 只看 wave>1 会漏掉"第 1 波内暂停/切语言/关页"的存档点：存档其实在，按钮却不给，
        用户以为丢了就点开始，新局直接把存档覆盖掉。给 10 秒进度就算有效 */
-    if (S.checkpoint && (S.checkpoint.wave > 1 || (S.checkpoint.time || 0) >= 10)){
+    /* 停在第 1 波前 10 秒的选卡/商店续局点也要给「继续」：
+       自动续局已跳过 needPick，若这里再隐藏按钮，玩家会以为存档丢了。 */
+    if (S.checkpoint && (S.checkpoint.wave > 1 || (S.checkpoint.time || 0) >= 10 || S.checkpoint.needPick === true)){
       rsv.style.display = '';
       rsv.textContent = (EN_LANG ? 'Continue · W' : '继续 · 第 ') + S.checkpoint.wave + (EN_LANG ? '' : ' 波');
     } else rsv.style.display = 'none';
@@ -9960,7 +9982,7 @@ bind('btnToday', function(){
   qb.style.display = show ? 'block' : 'none';
   if (show) renderMenu();
 });
-bind('btnContinueRun', resumeRun);
+bind('btnContinueRun', safeResumeRun);
 /* 结算页就能改"自动展开明细"，不用回设置页 */
 (function(){
   var ov = document.getElementById('overDetail');
@@ -11077,9 +11099,9 @@ if (DAILY_LIVE || PRACTICE_LIVE){
   try{ sessionStorage.removeItem('gz_daily'); sessionStorage.removeItem('gz_practice'); sessionStorage.removeItem('gz_live'); }catch(e){}
 }
 try { if (EN_LANG) document.title = 'Horde Tide'; } catch(e){}
-if (!DAILY_LIVE && !PRACTICE_LIVE && (S.autoResume || LIVE) && S.checkpoint){
+if (!DAILY_LIVE && !PRACTICE_LIVE && (S.autoResume || LIVE) && S.checkpoint && S.checkpoint.needPick !== true){
   S.autoResume = false; saveNow();
-  setTimeout(function(){ if (G && G.state === 'menu') resumeRun(); }, 260);
+  setTimeout(function(){ if (G && G.state === 'menu') safeResumeRun(); }, 260);
 }
 
 var last = 0;
