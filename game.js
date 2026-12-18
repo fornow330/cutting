@@ -633,6 +633,9 @@ function loadSave(){
   if (!S.up || typeof S.up !== 'object' || Array.isArray(S.up)) S.up = {};
   var _cycLoad = Math.min(1000, Math.max(1, Math.floor(Number(S.set && S.set.cycle) || 1)));
   if (!isFinite(_cycLoad)) _cycLoad = 1;
+  /* 周目数必须落成数字：导入档/手改档写成字符串 "2" 时，结算里
+     S.set.cycle = (S.set.cycle || 1) + 1 会拼成 "21"，下一局直接跳到第 21 周目 */
+  S.set.cycle = _cycLoad;
   for (var _mi2 = 0; _mi2 < META.length; _mi2++){
     var _m2 = META[_mi2], _uv = Number(S.up[_m2.id]);
     var _capUp = _m2.max + (_cycLoad - 1) * 2;
@@ -905,6 +908,10 @@ function loadSave(){
   if (S.set.cycle < 1) S.set.cycle = 1;
   /* 第 50 波结算时 set.cycle 会先加到下一周目，但 bestCy 只按本局的 G.cycle 算，
      结算页“已解锁第 2 周目”而战绩页“最高周目”还停在 1。读档时也把旧档补齐。 */
+  /* bestCy 同样可能是导入档里的字符串：不落成数字，Math.max 比较时会被隐式转换，
+     显示页却把 "2" 原样输出，和新档的 2 混在一起 */
+  var _bcN = Math.floor(Number(S.bestCy));
+  S.bestCy = (isFinite(_bcN) && _bcN >= 1) ? Math.min(1000, _bcN) : 1;
   if (S.bestCy < S.set.cycle) S.bestCy = S.set.cycle;
   /* 倍速只认面板能选的四档，否则 HUD 会显示 ×99 且与降速逻辑打架 */
   if ([0.5,1,2,3,5,10].indexOf(S.set.speed) < 0) S.set.speed = 1;
@@ -6911,16 +6918,25 @@ function renderStats(){
   }
   var total = document.getElementById('statsTotal');
   if (total){
-    var avg = 0, avgN3 = 0;
-    for (var a=0;a<S.runs.length;a++){
+    var avg = 0, avgN3 = 0, _mainN = S.runs.length;
+    for (var a=0;a<_mainN;a++){
       var ww3 = S.runs[a] && S.runs[a].w;
       if (typeof ww3 === 'number' && isFinite(ww3)){ avg += ww3; avgN3++; }
     }
     avg = avgN3 ? Math.round(avg/avgN3) : 0;
-    total.textContent = (EN_LANG
-        ? ('Runs ' + totalRuns + ' · avg ' + avg + ' waves' + (S.runs.length < totalRuns ? ' (last ' + S.runs.length + ')' : ''))
-        : ('共 ' + totalRuns + ' 局 · 平均 ' + avg + ' 波' + (S.runs.length < totalRuns ? '（近 ' + S.runs.length + ' 局）' : '')))
-      + (avgN3 && avgN3 < S.runs.length ? (EN_LANG ? (' (' + avgN3 + ' valid)') : ('（' + avgN3 + ' 局有效）')) : '');
+    if (totalRuns <= 0){
+      total.textContent = EN_LANG ? 'No runs yet — start a run to build records' : '还没有战绩：打一局后这里会显示平均波次';
+    } else if (!_mainN){
+      /* 只玩每日挑战时 stats.runs 会累加，但主线战绩列表仍为空：此时不能拿 avg=0 冒充平均波次 */
+      total.textContent = EN_LANG ? ('Runs ' + totalRuns + ' · no mainline run records yet') : ('共 ' + totalRuns + ' 局 · 暂无主线战绩');
+    } else {
+      /* stats.runs 含每日首通，平均波次只按主线 S.runs：两者不一致时把“主线平均”写清楚 */
+      var _mainOnly = totalRuns > _mainN;
+      total.textContent = (EN_LANG
+          ? ('Runs ' + totalRuns + ' · ' + (_mainOnly ? 'mainline avg ' : 'avg ') + avg + ' waves' + (_mainOnly ? ' (mainline ' + _mainN + ')' : ''))
+          : ('共 ' + totalRuns + ' 局 · ' + (_mainOnly ? '主线平均 ' : '平均 ') + avg + ' 波' + (_mainOnly ? '（主线 ' + _mainN + ' 局）' : '')))
+        + (avgN3 && avgN3 < _mainN ? (EN_LANG ? (' (' + avgN3 + ' valid)') : ('（' + avgN3 + ' 局有效）')) : '');
+    }
   }
   /* 近 7 日每日最佳：小柱状图，跨天不再只剩“今日最佳”一个数字 */
   var dEl = document.getElementById('statsDaily');
@@ -11025,7 +11041,19 @@ var PAD = {x:0, y:0, pausePrev:false};
 
 /* 没有手柄时每帧调 getGamepads() 是白花的（部分机型还要做一次内部枚举），
    用连接事件维护开关，只有真插过手柄才每帧轮询 */
-var PAD_ON = false;
+/* 页面加载前就已经插着手柄时不会补发 gamepadconnected，PAD_ON 会一直为 false；
+   多手柄场景下拔掉一个手柄就关掉总开关，另一个还插着也不再轮询。启动先扫一次，
+   断开时按剩余手柄重新判定。 */
+function padAnyConnected(){
+  try{
+    if (!navigator.getGamepads) return false;
+    var gps = navigator.getGamepads();
+    if (!gps) return false;
+    for (var i=0;i<gps.length;i++){ if (gps[i]) return true; }
+  }catch(e){}
+  return false;
+}
+var PAD_ON = padAnyConnected();
 /* 另一个窗口/标签页也在玩时，两边都会写同一份存档（后写的覆盖先写的）。提示一次就好，不去抢 */
 window.addEventListener('storage', function(e){
   if (!e || e.key !== SAVE_KEY) return;
@@ -11034,18 +11062,22 @@ window.addEventListener('storage', function(e){
   window.__multiTold = 1;
   toast(EN_LANG ? 'Another window is playing · saves may overwrite each other; keep one tab' : '另一个窗口也在玩 · 存档会互相覆盖，建议只留一个');
 });
-window.addEventListener('gamepadconnected', function(){ PAD_ON = true; });
+window.addEventListener('gamepadconnected', function(){ PAD_ON = true; PAD.pausePrev = false; });
 window.addEventListener('gamepaddisconnected', function(){
-  PAD_ON = false; PAD.x = 0; PAD.y = 0; PAD.pausePrev = false;
+  /* 还有其它手柄连着就继续轮询；全部拔掉才关总开关 */
+  PAD_ON = padAnyConnected();
+  PAD.x = 0; PAD.y = 0; PAD.pausePrev = false;
 });
 
 function pollPad(){
   PAD.x = 0; PAD.y = 0;
   if (!PAD_ON || !navigator.getGamepads) return;
   var gps = navigator.getGamepads();
+  var _padFound = false;
   for (var i=0;i<gps.length;i++){
     var gp = gps[i];
     if (!gp) continue;
+    _padFound = true;
     var ax = gp.axes[0] || 0, ay = gp.axes[1] || 0;
     var dz = 0.18 / (S.set.padSens || 1);
     var sens = S.set.padSens || 1;
@@ -11055,6 +11087,9 @@ function pollPad(){
     PAD.pausePrev = b9;
     break;
   }
+  /* 浏览器没发断开事件、但列表已空时，别把暂停键的“上次按下”状态一直留着，
+     否则下次接手柄按 Start 会被判成一直按住而不触发暂停 */
+  if (!_padFound) PAD.pausePrev = false;
 }
 
 var _ecoLast = 0;
