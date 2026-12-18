@@ -1759,6 +1759,10 @@ function hitEnemy(e, dmg, big, noSplash){
 var COMBO_CORES = {30: 3, 60: 8, 100: 16};
 function killEnemy(e){
   if (!e || e.dead) return;
+  /* 练习假人是无限血靶子：单次伤害超过 1e7（高波、暴击、陨石叠乘）时
+     仍会走到这里被标 dead，update 只复位“未死假人”的血，靶子就永远消失。
+     假人不计数、不掉落、不触发连杀，直接把血补满保持在场。 */
+  if (e.training){ e.hp = e.hpMax; return; }
   e.dead = true;
   G.kills++;
   /* 图鉴战绩：按怪种累计击杀数。每日是固定种子可以无限重开、练习场是无限假人，
@@ -2468,8 +2472,8 @@ function resumeRun(){
     var scv = cpNum(G.school[sck], 0, 0, 99);
     if (scv > 0) G.school[sck] = Math.round(scv); else delete G.school[sck];
   }
-  for (var edk in G.evoDone) G.evoDone[edk] = !!G.evoDone[edk];
-  for (var sdk in G.schoolDone) G.schoolDone[sdk] = !!G.schoolDone[sdk];
+  for (var edk in G.evoDone) G.evoDone[edk] = cpBool(G.evoDone[edk], false);
+  for (var sdk in G.schoolDone) G.schoolDone[sdk] = cpBool(G.schoolDone[sdk], false);
   G.mods = (Array.isArray(cp.mods) ? cp.mods : []).map(function(m){
     /* 存档里的 mods 可能被写坏（null / 字符串 / 不存在的 id）：这里读 m.st 会直接抛，
        而整段在一个 try 里，抛出去等于整局异变信息全丢 */
@@ -9760,7 +9764,9 @@ function onKeyDown(ev){
   var mvSrc = (code.indexOf('Arrow') === 0 || kc >= 37 && kc <= 40) ? 'arrow'
     : (code.indexOf('Numpad') === 0 || (kc >= 98 && kc <= 104)) ? 'numpad' : 'wasd';
   var mvMode = (S && S.set && S.set.keys) || 'both';
-  if (['w','a','s','d'].indexOf(k) >= 0 && mvMode !== 'both' && mvMode !== mvSrc){
+  /* 方向键的 ev.key 是 arrowup/down/left/right：只过滤 wasd 会让“仅 WASD / 仅方向键”
+     两档形同虚设，选哪档方向键都能走。四套键都算移动键，再按来源挡。 */
+  if (['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].indexOf(k) >= 0 && mvMode !== 'both' && mvMode !== mvSrc){
     if (mvSrc === 'arrow') ev.preventDefault();
     return;
   }
@@ -10019,13 +10025,26 @@ bind('btnShareSys', function(){
   var txt = (EN_LANG ? 'HORDE TIDE · wave ' : '怪潮幸存者 · 第 ') + ((G && G.wave) || 1)
     + (EN_LANG ? ' · kills ' : ' 波 · 击杀 ') + ((G && G.kills) || 0)
     + '\n' + 'https://fornow330.github.io/cutting/';
+  var copyFallback = function(){
+    try{
+      if (navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(txt).then(function(){ toast(EN_LANG ? 'Copied' : '已复制到剪贴板'); }, function(){
+          try{ window.prompt(EN_LANG ? 'Copy' : '复制', txt); }catch(e){}
+        });
+      } else window.prompt(EN_LANG ? 'Copy' : '复制', txt);
+    }catch(e){ try{ window.prompt(EN_LANG ? 'Copy' : '复制', txt); }catch(_){} }
+  };
   if (navigator.share){
-      navigator.share({ title: EN_LANG ? 'HORDE TIDE' : '怪潮幸存者', text: txt }).catch(function(){
-      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function(){ toast(EN_LANG ? 'Copied' : '已复制到剪贴板'); });
+    var sp = null;
+    try{ sp = navigator.share({ title: EN_LANG ? 'HORDE TIDE' : '怪潮幸存者', text: txt }); }
+    catch(e){ sp = null; copyFallback(); return; }
+    if (sp && sp.then) sp.then(function(){}, function(err){
+      /* 用户在系统分享面板点了取消不是失败：再偷偷复制一遍像“取消后又自己复制了”。
+         只有真正的分享失败才退回复制。 */
+      if (err && err.name === 'AbortError') return;
+      copyFallback();
     });
-  } else if (navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(txt).then(function(){ toast(EN_LANG ? 'Copied' : '已复制到剪贴板'); });
-  } else { window.prompt(EN_LANG ? 'Copy' : '复制', txt); }
+  } else copyFallback();
 });
 bind('btnPickChar', function(){
   showScreen('scrChars');
