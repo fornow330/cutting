@@ -552,7 +552,7 @@ function defaultSave(){
   return {
     core:0,
     v:2,
-    best:{wave:0, time:0, kills:0},
+    best:{wave:0, time:0, kills:0, dps:0},
     runs:[],
     stats:{runs:0, kills:0, maxLevel:1, bosses:{crush:false, hatch:false, lancer:false}},
     up:{}, chars:{vanguard:true}, char:'vanguard', diff:'normal',
@@ -593,7 +593,7 @@ function loadSave(){
       }
       for (var k in base){
         if (d[k] === undefined) continue;
-        if (base[k] && typeof base[k] === 'object' && !Array.isArray(base[k]) && k !== 'best'){
+        if (base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])){
           var dv = d[k];
           /* 存档里这个键被写成 null / 数字 / 字符串时，直接拿它去下钻会抛异常，
              整段 try 吞掉后等于把全部进度清空，所以坏字段一律保留默认 */
@@ -626,6 +626,13 @@ function loadSave(){
   ['core','coreEarned','bestCy'].forEach(function(nk){
     var nv = Number(S[nk]);
     S[nk] = (isFinite(nv) && nv >= 0) ? nv : 0;
+  });
+  /* 最高纪录同样可能来自手改/旧包：字符串波次会让 "if (G.wave > S.best.wave)" 比较失真，
+     缺字段的 best 对象则可能永远不再更新 */
+  if (!S.best || typeof S.best !== 'object' || Array.isArray(S.best)) S.best = {wave:0, time:0, kills:0, dps:0};
+  ['wave','time','kills','dps'].forEach(function(bk0){
+    var bv0 = Number(S.best[bk0]);
+    S.best[bk0] = (isFinite(bv0) && bv0 >= 0) ? bv0 : 0;
   });
   /* 元升级等级被写成字符串时，lv+1 会拼成 "91" 这种怪物等级。
      v148：上限不是固定的 m.max——第 2 周目起 metaCap 会每档多 2 级；
@@ -2287,7 +2294,9 @@ function resumeRun(){
   var keepLocks = {};
   var _cpLocks = cpObj(cp.locks);
   if (_cpLocks){
-    for (var _lk in _cpLocks){ if (_cpLocks[_lk]) keepLocks[_lk] = true; }
+    /* 续局点里的锁也按 true/1 认：手改档写进 "false" 会变成字符串真值，
+       续局后白白锁住一件商品，还会把它挤进锁定位 */
+    for (var _lk in _cpLocks){ if (_cpLocks[_lk] === true || _cpLocks[_lk] === 1) keepLocks[_lk] = true; }
   } else {
     keepLocks = S.shopLock || {};
   }
@@ -10297,14 +10306,18 @@ function importSaveObject(obj){
       if (vv2 === undefined) continue;
       if (kk2 === 'ach' && vv2 && typeof vv2 === 'object' && !Array.isArray(vv2)){
         S.ach = S.ach || {};
-        for (var ak2 in vv2){ if (vv2[ak2]){ S.ach[ak2] = true; _impAchKeys.push(ak2); } }
+        /* 只认 true/1：手改/第三方文本里的 "false" 是字符串真值，直接写 true
+           等于白送一个成就和它的星核奖励 */
+        for (var ak2 in vv2){
+          if (vv2[ak2] === true || vv2[ak2] === 1){ S.ach[ak2] = true; _impAchKeys.push(ak2); }
+        }
         continue;
       }
       /* v147：achPaid 不能整块覆盖。只导战绩时本机已有成就不在导入文件里，
          覆盖后这些成就变成"已解锁但未领奖"，checkAch 会把本机奖励再发一遍。 */
       if (kk2 === 'achPaid' && vv2 && typeof vv2 === 'object' && !Array.isArray(vv2)){
         S.achPaid = S.achPaid || {};
-        for (var ap2 in vv2){ if (vv2[ap2]) S.achPaid[ap2] = true; }
+        for (var ap2 in vv2){ if (vv2[ap2] === true || vv2[ap2] === 1) S.achPaid[ap2] = true; }
         continue;
       }
       S[kk2] = vv2;
@@ -10335,7 +10348,7 @@ function applyAchievementMerge(achObj){
      用户点"取消"时内存里的 S.ach 已经被污染，之后任何一次自动存档都会把"没确认的成就"写进本地。 */
   var _acN = 0;
   if (achObj.ach && typeof achObj.ach === 'object'){
-    for (var _aak in achObj.ach){ if (_aOk[_aak] && achObj.ach[_aak]) _acN++; }
+    for (var _aak in achObj.ach){ if (_aOk[_aak] && (achObj.ach[_aak] === true || achObj.ach[_aak] === 1)) _acN++; }
   }
   if (!_acN){ toast(EN_LANG ? 'No achievements in this save text' : '这段文本里没有可合并的成就'); return; }
   if (!window.confirm(EN_LANG
@@ -10343,12 +10356,14 @@ function applyAchievementMerge(achObj){
     : ('将合并 ' + _acN + ' 个成就，文本里的最佳波次/战绩不会导入，本机纪录保持不变。确定？'))) return;
   if (achObj.ach && typeof achObj.ach === 'object'){
     S.ach = S.ach || {};
-    for (var _aak2 in achObj.ach){ if (_aOk[_aak2] && achObj.ach[_aak2]) S.ach[_aak2] = true; }
+    for (var _aak2 in achObj.ach){
+      if (_aOk[_aak2] && (achObj.ach[_aak2] === true || achObj.ach[_aak2] === 1)) S.ach[_aak2] = true;
+    }
   }
   if (achObj.achPaid && typeof achObj.achPaid === 'object'){
     S.achPaid = S.achPaid || {};
     for (var _apk in achObj.achPaid){
-      if (!achObj.achPaid[_apk]) continue;
+      if (achObj.achPaid[_apk] !== true && achObj.achPaid[_apk] !== 1) continue;
       var _apKnown = false;
       for (var _apj=0; _apj<ACH.length; _apj++){ if (ACH[_apj].id === _apk){ _apKnown = true; break; } }
       if (_apKnown && S.ach && S.ach[_apk]) S.achPaid[_apk] = true;
