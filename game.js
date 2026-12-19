@@ -625,7 +625,8 @@ function loadSave(){
   /* 星核/累计星核被写成字符串后，商店扣费会变成字符串减法（NaN），余额直接坏掉 */
   ['core','coreEarned','bestCy'].forEach(function(nk){
     var nv = Number(S[nk]);
-    S[nk] = (isFinite(nv) && nv >= 0) ? nv : 0;
+    /* 导入档可以把星核写成 1e308，商店价格/周目成本会溢出成 Infinity；按现实上限收口 */
+    S[nk] = (isFinite(nv) && nv >= 0) ? Math.min(1e15, nv) : 0;
   });
   /* 最高纪录同样可能来自手改/旧包：字符串波次会让 "if (G.wave > S.best.wave)" 比较失真，
      缺字段的 best 对象则可能永远不再更新 */
@@ -657,7 +658,7 @@ function loadSave(){
   if (!S.quests || typeof S.quests !== 'object' || Array.isArray(S.quests)) S.quests = {};
   ['runs','boss','best'].forEach(function(qk){
     var qv = Number(S.quests[qk]);
-    S.quests[qk] = (isFinite(qv) && qv >= 0) ? qv : 0;
+    S.quests[qk] = (isFinite(qv) && qv >= 0) ? Math.min(1e9, Math.floor(qv)) : 0;
   });
   if (!S.quests.paid || typeof S.quests.paid !== 'object' || Array.isArray(S.quests.paid)) S.quests.paid = {};
   for (var _qp in S.quests.paid){ if (S.quests.paid[_qp] !== true && S.quests.paid[_qp] !== 1) delete S.quests.paid[_qp]; }
@@ -705,7 +706,9 @@ function loadSave(){
   [['daily','best'],['today','wave'],['today','kills'],['today','runs'],['streak','days'],['streak','total']].forEach(function(pk){
     if (!S[pk[0]] || typeof S[pk[0]] !== 'object') S[pk[0]] = {};
     var pv = Number(S[pk[0]][pk[1]]);
-    S[pk[0]][pk[1]] = (isFinite(pv) && pv >= 0) ? pv : 0;
+    var capPv = (pk[0] === 'daily' || pk[0] === 'today') ? (pk[1] === 'best' || pk[1] === 'wave' ? 2000 : 1e9)
+              : 36500;
+    S[pk[0]][pk[1]] = (isFinite(pv) && pv >= 0) ? Math.min(capPv, Math.floor(pv)) : 0;
   });
   if (!S.char || !CHARS[S.char] || !S.chars[S.char]) S.char = 'vanguard';
   if (!S.ach || typeof S.ach !== 'object' || Array.isArray(S.ach)) S.ach = {};
@@ -722,6 +725,30 @@ function loadSave(){
   ACH_F = S.set.achFilter ? 1 : 0;
   var _dsN = Number(S.set.dhSort); S.set.dhSort = (_dsN === 1 || _dsN === 2) ? _dsN : 0;
   if (!Array.isArray(S.runs)) S.runs = [];
+  /* v155：runs 是导入/分享档里唯一没逐条消毒的数组。以前只在渲染时把 w/lv 转数字，
+     但 r.mu/r.cy 会直接进战绩页 innerHTML，diffSuggest 还会拿 r.w 做字符串求和。
+     这里统一把每条记录收敛成有限数字 + 有长度上限的字符串，导入档不能再污染后续逻辑。 */
+  for (var _rn0=0; _rn0<S.runs.length; _rn0++){
+    var _rr0 = S.runs[_rn0];
+    if (!_rr0 || typeof _rr0 !== 'object' || Array.isArray(_rr0)){ S.runs[_rn0] = {w:0,lv:1,k:0,core:0,ts:0,c:'',d:'',dk:'',cy:1,mu:0}; continue; }
+    /* 数字合法还不够：导入档能写 w:999999999，主菜单/战绩页的最高波次会被一条记录顶到十亿。
+       按游戏真实上限夹紧，坏档只能显示一个不可能但不会误导的数据。 */
+    var _rwN = Number(_rr0.w); _rr0.w = (isFinite(_rwN) && _rwN >= 0) ? Math.min(2000, Math.round(_rwN)) : 0;
+    var _rlvN = Number(_rr0.lv); _rr0.lv = (isFinite(_rlvN) && _rlvN >= 1) ? Math.min(LEVEL_CAP, Math.round(_rlvN)) : 1;
+    var _rkN = Number(_rr0.k); _rr0.k = (isFinite(_rkN) && _rkN >= 0) ? Math.min(1e9, Math.round(_rkN)) : 0;
+    var _rcN = Number(_rr0.core); _rr0.core = (isFinite(_rcN) && _rcN >= 0) ? Math.min(1e9, Math.round(_rcN)) : 0;
+    var _rcyN = Number(_rr0.cy); _rr0.cy = (isFinite(_rcyN) && _rcyN >= 1) ? Math.min(99, Math.round(_rcyN)) : 1;
+    var _rmuN = Number(_rr0.mu); _rr0.mu = (isFinite(_rmuN) && _rmuN > 0) ? Math.min(100, Math.round(_rmuN)) : 0;
+    /* 导入档把时间写成 1e20 时，战绩页的 new Date(ts) 会是 Invalid Date，表头显示 NaN/NaN。
+       真实记录不可能来自未来一天，超出就当作无时间记录，渲染时显示“—”。 */
+    var _rtsN = Number(_rr0.ts);
+    _rr0.ts = (isFinite(_rtsN) && _rtsN > 0 && _rtsN <= Date.now() + 86400000) ? _rtsN : 0;
+    if (typeof _rr0.c !== 'string') _rr0.c = '';
+    else if (_rr0.c.length > 80) _rr0.c = _rr0.c.slice(0,80);
+    if (typeof _rr0.d !== 'string') _rr0.d = '';
+    else if (_rr0.d.length > 24) _rr0.d = _rr0.d.slice(0,24);
+    if (typeof _rr0.dk !== 'string' || !DIFF[_rr0.dk]) _rr0.dk = '';
+  }
   if (!S.modSeen || typeof S.modSeen !== 'object' || Array.isArray(S.modSeen)) S.modSeen = {};
   /* 异变图鉴次数必须是数字：导入档写成 "2" 后 applyModifier 的 +1 会变成 "21" */
   for (var _msx in S.modSeen){
@@ -730,7 +757,7 @@ function loadSave(){
   }
   if (!S.daily || typeof S.daily !== 'object' || Array.isArray(S.daily)) S.daily = {date:'', best:0};
   S.daily.date = (typeof S.daily.date === 'string') ? S.daily.date : '';
-  S.daily.best = (typeof S.daily.best === 'number' && isFinite(S.daily.best) && S.daily.best >= 0) ? S.daily.best : 0;
+  S.daily.best = (typeof S.daily.best === 'number' && isFinite(S.daily.best) && S.daily.best >= 0) ? Math.min(2000, S.daily.best) : 0;
   S.daily.ran = (S.daily.ran === true || S.daily.ran === 1);
   /* corePaid 是“首通星核已领”的标记，"false" 字符串会被当真，第二天重打也拿不到奖励 */
   S.daily.corePaid = (S.daily.corePaid === true || S.daily.corePaid === 1);
@@ -740,6 +767,10 @@ function loadSave(){
     for (var _tdk in {wave:0, kills:0, runs:0}){
       S.today[_tdk] = (typeof S.today[_tdk] === 'number' && isFinite(S.today[_tdk]) && S.today[_tdk] >= 0) ? S.today[_tdk] : 0;
     }
+    /* 今日战报只来自真实局，但导入档可以随便写；超过游戏上限会让菜单显示“今日第 999999 波” */
+    S.today.wave = Math.min(2000, S.today.wave);
+    S.today.kills = Math.min(1e9, S.today.kills);
+    S.today.runs = Math.min(1e9, S.today.runs);
     /* 跨日打开游戏时先清掉昨天的“今日”战报，否则菜单上的今日任务会显示成已完成，
        直到下一局结算才真正重置。 */
     var _tkNow = todayKey();
@@ -752,7 +783,8 @@ function loadSave(){
   S.streak.last = (typeof S.streak.last === 'string') ? S.streak.last : '';
   ['days','total'].forEach(function(sk2){
     var sn2 = Number(S.streak[sk2]);
-    S.streak[sk2] = (isFinite(sn2) && sn2 >= 0) ? Math.floor(sn2) : 0;
+    /* 连续天数最多 100 年：手改档写 999999 会让菜单显示“连续 999999 天” */
+    S.streak[sk2] = (isFinite(sn2) && sn2 >= 0) ? Math.min(36500, Math.floor(sn2)) : 0;
   });
   /* 引导完成标记只认布尔/1：导入档写成字符串 "false" 会被 if(!S.tutorial) 判成已完成 */
   if (typeof S.tutorial !== 'boolean') S.tutorial = (S.tutorial === true || S.tutorial === 1 || S.tutorial === 'true');
@@ -833,27 +865,32 @@ function loadSave(){
   if (!S.stats.bosses) S.stats.bosses = {crush:false, hatch:false, lancer:false};
   /* 只导战绩的包/手改存档里 stats 可能是 {}：runs++ 与 kills += 会变成 NaN，
      之后局数、累计击杀、长期成就全部失效且再也回不来，必须逐项消毒 */
-  S.stats.runs = (typeof S.stats.runs === 'number' && isFinite(S.stats.runs) && S.stats.runs >= 0) ? S.stats.runs : 0;
-  S.stats.kills = (typeof S.stats.kills === 'number' && isFinite(S.stats.kills) && S.stats.kills >= 0) ? S.stats.kills : 0;
-  S.stats.maxLevel = (typeof S.stats.maxLevel === 'number' && isFinite(S.stats.maxLevel) && S.stats.maxLevel >= 1) ? S.stats.maxLevel : 1;
+  S.stats.runs = (typeof S.stats.runs === 'number' && isFinite(S.stats.runs) && S.stats.runs >= 0) ? Math.min(1e9, Math.floor(S.stats.runs)) : 0;
+  S.stats.kills = (typeof S.stats.kills === 'number' && isFinite(S.stats.kills) && S.stats.kills >= 0) ? Math.min(1e12, Math.floor(S.stats.kills)) : 0;
+  S.stats.maxLevel = (typeof S.stats.maxLevel === 'number' && isFinite(S.stats.maxLevel) && S.stats.maxLevel >= 1) ? Math.min(LEVEL_CAP, Math.floor(S.stats.maxLevel)) : 1;
   /* 同一个坑：只导战绩能带进来 best:{}，之后比最佳波次、算评级、成就全拿 undefined 去比 */
   if (!S.best || typeof S.best !== 'object' || Array.isArray(S.best)) S.best = {};
   ['wave','time','kills','dps'].forEach(function(bk){
     S.best[bk] = (typeof S.best[bk] === 'number' && isFinite(S.best[bk]) && S.best[bk] >= 0) ? S.best[bk] : 0;
   });
+  /* 这些“纪录”会被主菜单/里程碑直接展示：导入档写 999999999 会让下一里程碑差十亿波 */
+  S.best.wave = Math.min(2000, S.best.wave);
+  S.best.time = Math.min(1e7, S.best.time);
+  S.best.kills = Math.min(1e9, S.best.kills);
+  S.best.dps = Math.min(1e12, S.best.dps);
   /* 同一类脏档：分难度纪录/周目纪录/角色最佳/异变最佳都可能是只导战绩带进来的空对象或字符串 */
   if (!S.bestByDiff || typeof S.bestByDiff !== 'object' || Array.isArray(S.bestByDiff)) S.bestByDiff = {};
   for (var _bdk in S.bestByDiff){
     var _bdo = S.bestByDiff[_bdk];
     if (!_bdo || typeof _bdo !== 'object'){ S.bestByDiff[_bdk] = {wave:0, kills:0}; continue; }
-    _bdo.wave = (typeof _bdo.wave === 'number' && isFinite(_bdo.wave) && _bdo.wave >= 0) ? _bdo.wave : 0;
-    _bdo.kills = (typeof _bdo.kills === 'number' && isFinite(_bdo.kills) && _bdo.kills >= 0) ? _bdo.kills : 0;
+    _bdo.wave = (typeof _bdo.wave === 'number' && isFinite(_bdo.wave) && _bdo.wave >= 0) ? Math.min(2000, _bdo.wave) : 0;
+    _bdo.kills = (typeof _bdo.kills === 'number' && isFinite(_bdo.kills) && _bdo.kills >= 0) ? Math.min(1e9, _bdo.kills) : 0;
   }
   ['cycBest','charBest','modBest'].forEach(function(mapk){
     if (!S[mapk] || typeof S[mapk] !== 'object' || Array.isArray(S[mapk])) S[mapk] = {};
     for (var _mk in S[mapk]){
       var _mv = S[mapk][_mk];
-      S[mapk][_mk] = (typeof _mv === 'number' && isFinite(_mv) && _mv >= 0) ? _mv : 0;
+      S[mapk][_mk] = (typeof _mv === 'number' && isFinite(_mv) && _mv >= 0) ? Math.min(2000, _mv) : 0;
     }
   });
   /* 首领档案/怪物击杀同样会被只导战绩覆盖：bb.kills += 1 遇到字符串立刻变 NaN */
@@ -867,13 +904,13 @@ function loadSave(){
   for (var _bbk in S.bossBook){
     var _bbo = S.bossBook[_bbk];
     if (!_bbo || typeof _bbo !== 'object'){ delete S.bossBook[_bbk]; continue; }
-    _bbo.kills = (typeof _bbo.kills === 'number' && isFinite(_bbo.kills) && _bbo.kills >= 0) ? _bbo.kills : 0;
-    _bbo.best = (typeof _bbo.best === 'number' && isFinite(_bbo.best) && _bbo.best >= 0) ? _bbo.best : 0;
+    _bbo.kills = (typeof _bbo.kills === 'number' && isFinite(_bbo.kills) && _bbo.kills >= 0) ? Math.min(1e9, Math.floor(_bbo.kills)) : 0;
+    _bbo.best = (typeof _bbo.best === 'number' && isFinite(_bbo.best) && _bbo.best >= 0) ? Math.min(1e7, Math.floor(_bbo.best)) : 0;
   }
   if (!S.monKills || typeof S.monKills !== 'object' || Array.isArray(S.monKills)) S.monKills = {};
   for (var _mnk in S.monKills){
     var _mnv = S.monKills[_mnk];
-    S.monKills[_mnk] = (typeof _mnv === 'number' && isFinite(_mnv) && _mnv >= 0) ? _mnv : 0;
+    S.monKills[_mnk] = (typeof _mnv === 'number' && isFinite(_mnv) && _mnv >= 0) ? Math.min(1e9, Math.floor(_mnv)) : 0;
   }
   /* 战绩数组的单条记录也要过一遍：坏档里可能有 null/字符串 w，趋势箭头和结算对比会读出 undefined */
   if (!Array.isArray(S.runs)) S.runs = [];
@@ -896,7 +933,7 @@ function loadSave(){
     var _dhe = S.dailyHist[_dh];
     if (!_dhe || typeof _dhe !== 'object' || !dayKeyValid(_dhe.d)) continue;
     var _dhb = Number(_dhe.best);
-    _dhe.best = (isFinite(_dhb) && _dhb >= 0) ? _dhb : 0;
+    _dhe.best = (isFinite(_dhb) && _dhb >= 0) ? Math.min(2000, _dhb) : 0;
     if (_dhKeys[_dhe.d]){ _dhKeys[_dhe.d].best = Math.max(_dhKeys[_dhe.d].best || 0, _dhe.best); continue; }
     _dhKeys[_dhe.d] = _dhe; _dhClean.push(_dhe);
   }
@@ -955,6 +992,15 @@ function loadSave(){
   for (var _mi = 0; _mi < S.runs.length; _mi++){
     if ((S.runs[_mi].lv || 0) > (S.stats.maxLevel || 1)) S.stats.maxLevel = S.runs[_mi].lv;
   }
+  /* 旧版/第三方只导战绩包可能只带 runs 不带 stats：stats 默认 0 时，
+     战绩页会显示“总击杀 0 / 出战局数 0”，但下面列着几十条有击杀的记录。
+     这里用可见战绩补一个下限；有真实累计值时不会被改动。 */
+  if (S.runs.length && S.stats.runs === 0 && S.stats.kills === 0){
+    var _rsumK = 0;
+    for (var _rki = 0; _rki < S.runs.length; _rki++) _rsumK += (S.runs[_rki].k || 0);
+    S.stats.runs = S.runs.length;
+    S.stats.kills = Math.min(1e12, _rsumK);
+  }
   /* 搜索历史：只留字符串，限量 3 条，避免脏档在图鉴里生成 [object Object] 按钮 */
   if (!Array.isArray(S.set.qHist)) S.set.qHist = [];
   S.set.qHist = S.set.qHist.filter(function(x){ return typeof x === 'string' && x.length > 0 && x.length <= 24; }).slice(0, 3);
@@ -962,6 +1008,12 @@ function loadSave(){
      续局也可能拿坏字段一路算下去 */
   if (S.checkpoint && (typeof S.checkpoint !== 'object' || Array.isArray(S.checkpoint))) S.checkpoint = null;
   if (S.checkpoint && (typeof S.checkpoint.wave !== 'number' || !isFinite(S.checkpoint.wave) || S.checkpoint.wave < 1)) S.checkpoint = null;
+  /* needPick 可能被旧档/手改写成 "false" 或 0：用真值判断会把“不需要选卡”的续局挡在门外，
+     统一收敛成布尔；只有真正的 true/1/"true" 才表示有待选卡。 */
+  if (S.checkpoint){
+    var _cpNeed = S.checkpoint.needPick;
+    S.checkpoint.needPick = (_cpNeed === true || _cpNeed === 1 || _cpNeed === '1' || _cpNeed === 'true');
+  }
   /* 难度收敛为 3 档：旧的困难/噩梦映射到现档位 */
   if (S.diff === 'hard') S.diff = 'normal';
   else if (S.diff === 'nightmare') S.diff = 'inferno';
@@ -1262,7 +1314,7 @@ function newGame(){
     collect: ch.collect * (1 + 0.06*(m.magnet||0)),
     coreGain: 1 + 0.10*(m.fortune||0),
     luck:0,
-    vx:0, vy:0, smvx:0, smvy:0,
+    vx:0, vy:0, mvx:0, mvy:0, smvx:0, smvy:0,
     level:1, exp:0, expNext:8,
     shock:0, aura:0, aim:-Math.PI/2,
     char: ch.key, charName: ch.name, color: ch.color,
@@ -1608,6 +1660,8 @@ function addDmg(x,y,v,big,ent){
 /* 治疗衰减：每波恢复量超过生命上限 40% 后，后续治疗仅 25% 生效 */
 function healPlayer(amt){
   var p = G.player;
+  amt = Number(amt);
+  if (!p || !isFinite(amt) || amt <= 0) return 0;
   var cap = p.hpMax * 0.4;
   var used = G.waveHeal || 0;
   var eff = amt;
@@ -1953,6 +2007,9 @@ function damagePlayer(raw, src, bx){
     return false;
   }
   var d = raw * armorTaken(p.armor) * (p.dmgTake || 1);
+  /* 旧续局/手改档里的敌人伤害或减伤字段可能是字符串/NaN：d 一旦是 NaN，
+     p.hp 会被写成 NaN，之后永远不触发死亡，血条和结算全部失效 */
+  if (!isFinite(d) || d < 0) return false;
   G.wtaken = (G.wtaken || 0) + d;
   G.runTaken = (G.runTaken || 0) + d;
   p.hp -= d;
@@ -2304,7 +2361,8 @@ function resumeRun(){
   } else {
     keepLocks = S.shopLock || {};
   }
-  startRun(false);
+  /* keepCp：续局必须留住当前续局点，不能走“开新局清旧档”的分支 */
+  startRun(false, null, null, true);
   S.shopLock = keepLocks;
   S.char = prevChar; S.diff = prevDiff;
   /* startRun 会先按第 1 波塞 6 只小怪再回来：续局必须把它们清掉，
@@ -3655,7 +3713,9 @@ function renderShop(){
       if (it2 && !it2.sold && !shopMaxed(it2.def)){ cnt2++; if (it2.price < minP) minP = it2.price; }
     }
     var ns2 = G.swords || 0;
-    if (ns2 < 3){ cnt2++; var sp2 = 70 + ns2*80; if (sp2 < minP) minP = sp2; }
+    /* 飞剑是一次一把地卖，按钮却按“一个商品位”只加 1：0/3 时写“共 1 项”，
+       实际按住全买会连买 3 把，玩家看到的总数对不上。按剩余把数计入。 */
+    if (ns2 < 3){ cnt2 += (3 - ns2); var sp2 = 70 + ns2*80; if (sp2 < minP) minP = sp2; }
     else if (!G.swordDmg && (G.shopSwordsAtOpen || 0) >= 3){ cnt2++; if (220 < minP) minP = 220; }
     if (!cnt2){ sa.disabled = true; sa.textContent = EN_LANG ? 'Sold out' : '本店已买完'; }
     else if (coinNow() < minP){ sa.disabled = true; sa.textContent = EN_LANG ? 'Not enough Gold' : '金币不足'; }
@@ -4100,7 +4160,8 @@ function spawnDummies(){
 
 function startPractice(){
   tone(440, 0.16, 'sine', 0.05);
-  startRun(false);
+  /* keepCp：练习场不写续局点，也不能顺手删掉主线的续局点 */
+  startRun(false, null, null, true);
   /* 练习场从第 20 波开始，但 startRun 已经按第 1 波生成了 6 只小怪和初始晶体。
      不清掉就会带着一堆 1 波小怪和免费经验进练习场，测 DPS 时混入非假人目标。 */
   G.enemies = []; G.ebullets = []; G.bullets = []; G.gems = []; G.pickups = [];
@@ -6561,6 +6622,9 @@ function renderMenu(){
         });
       }
       tg2.textContent = S.set.menOpen ? (EN_LANG ? 'Less' : '收起') : (EN_LANG ? 'More info' : '更多信息');
+      /* 没内容时别再挂一个“更多信息”按钮：新档只有“今日最佳：还没打”，
+         点开下面一片空白，看起来像按钮坏了 */
+      tg2.style.display = rest0 ? '' : 'none';
       dt2.style.display = (rest0 && S.set.menOpen) ? 'block' : 'none';
     })();
   })();
@@ -6592,7 +6656,7 @@ function renderMenu(){
        用户以为丢了就点开始，新局直接把存档覆盖掉。给 10 秒进度就算有效 */
     /* 停在第 1 波前 10 秒的选卡/商店续局点也要给「继续」：
        自动续局已跳过 needPick，若这里再隐藏按钮，玩家会以为存档丢了。 */
-    if (S.checkpoint && (S.checkpoint.wave > 1 || (S.checkpoint.time || 0) >= 10 || S.checkpoint.needPick === true)){
+    if (S.checkpoint && (S.checkpoint.wave > 1 || (S.checkpoint.time || 0) >= 10 || !!S.checkpoint.needPick)){
       rsv.style.display = '';
       rsv.textContent = (EN_LANG ? 'Continue · W' : '继续 · 第 ') + S.checkpoint.wave + (EN_LANG ? '' : ' 波');
     } else rsv.style.display = 'none';
@@ -6948,7 +7012,7 @@ function renderStats(){
   if (gd){
     var bestW = 0, bestCy = 1, kills = 0;
     /* 战绩列表只留最近 runsCap 局，真局数在 stats.runs：直接显示 runs.length 会永远卡在 30 */
-    var totalRuns = Math.max((S.stats && S.stats.runs) || 0, S.runs.length);
+    var totalRuns = Math.max(Math.floor((S.stats && S.stats.runs) || 0), S.runs.length);
     for (var b0=0;b0<S.runs.length;b0++){
       var r0 = S.runs[b0];
       if ((r0.w||0) > bestW){ bestW = r0.w; }
@@ -7109,14 +7173,21 @@ function renderStats(){
     for (var i=0;i<S.runs.length;i++){
       var r = S.runs[i];
       var t = new Date(r.ts || 0);
+      var badTime = !isFinite(t.getTime()) || !r.ts;
       var mm = ('0'+(t.getMonth()+1)).slice(-2), dd = ('0'+t.getDate()).slice(-2);
       var hh = ('0'+t.getHours()).slice(-2), mi = ('0'+t.getMinutes()).slice(-2);
+      var dateTxt = badTime ? '—' : (mm+'/'+dd+' '+hh+':'+mi);
       var firstMark = (i === 0) ? (EN_LANG ? '· NEW ' : '<span data-recent="1" style="cursor:pointer;border-bottom:1px dotted #8fb3a6">· 最近</span> ') : '';
       /* 老档/被手改的存档里 runs 可能缺 lv/k/core，直接拼就是 Lv undefined、+undefined */
       var rw3 = (typeof r.w === 'number' && isFinite(r.w)) ? Math.round(r.w) : 0;
       var rl3 = (typeof r.lv === 'number' && isFinite(r.lv)) ? Math.round(r.lv) : 1;
       var rk3 = (typeof r.k === 'number' && isFinite(r.k)) ? Math.round(r.k) : 0;
       var rc3 = (typeof r.core === 'number' && isFinite(r.core)) ? Math.round(r.core) : 0;
+      /* v155：r.cy/r.mu 来自可导入/手改的 runs，原来直接拼进 innerHTML，
+         导入一段带 onerror 的文本就能在战绩页执行；统一转成有限数字再显示 */
+      var _rcyN = Number(r.cy), _rmuN = Number(r.mu);
+      var rcy3 = (isFinite(_rcyN) && _rcyN > 1) ? Math.round(_rcyN) : 1;
+      var rmu3 = (isFinite(_rmuN) && _rmuN > 0) ? Math.round(_rmuN) : 0;
       var dfKey = (r.dk && DIFF[r.dk]) ? r.dk : (r.d && RUN_DIFF_NAME2KEY[r.d] ? RUN_DIFF_NAME2KEY[r.d] : '');
       var dfTxt = dfKey
         ? (EN_LANG ? (enName('diff', dfKey) || DIFF[dfKey].name) : DIFF[dfKey].name)
@@ -7127,11 +7198,11 @@ function renderStats(){
         firstMark + (EN_LANG ? ('Wave ' + rw3 + ' · Lv ' + rl3)
                              : ('第 ' + rw3 + ' 波 · Lv ' + rl3)),
         escHTML(dfTxt)
-        + (EN_LANG ? (((r.cy || 1) > 1 ? ' · cycle ' + r.cy : '') + ' · ' + rk3 + ' kills'
-                     + (r.mu ? ' · ' + r.mu + ' mutations' : '') + ' · ' + escHTML(dcTxt))
-                   : (((r.cy || 1) > 1 ? ' · ' + r.cy + ' 周目' : '') + ' · 击杀 ' + rk3
-                     + (r.mu ? ' · 异变 ' + r.mu : '') + ' · ' + escHTML(dcTxt)))
-        + '　' + (mm+'/'+dd+' '+hh+':'+mi), {right: '+' + rc3});
+        + (EN_LANG ? ((rcy3 > 1 ? ' · cycle ' + rcy3 : '') + ' · ' + rk3 + ' kills'
+                     + (rmu3 ? ' · ' + rmu3 + ' mutations' : '') + ' · ' + escHTML(dcTxt))
+                   : ((rcy3 > 1 ? ' · ' + rcy3 + ' 周目' : '') + ' · 击杀 ' + rk3
+                     + (rmu3 ? ' · 异变 ' + rmu3 : '') + ' · ' + escHTML(dcTxt)))
+        + '　' + dateTxt, {right: '+' + rc3});
     }
   }
   document.getElementById('statsList').innerHTML = html;
@@ -9648,7 +9719,7 @@ function releaseAwake(){
   _wakeLock = null;
 }
 
-function startRun(isDaily, dayKey, seed){
+function startRun(isDaily, dayKey, seed, keepCp){
   /* 备份必须是真随机，不能是上一次留下的种子函数 */
   var prevRnd = REAL_RND;
   _fixAcc = 0;
@@ -9660,6 +9731,14 @@ function startRun(isDaily, dayKey, seed){
     Math.random = REAL_RND;
   }
   G = newGame();
+  /* v155：开新主线局必须把上一局的续局点清掉，否则新局 6 秒内刷新/关页，
+     启动自动续局会拿旧 checkpoint 把玩家送回上一局。练习场/每日/续局传 keepCp，不动主线续局点。 */
+  if (!isDaily && !keepCp && S.checkpoint){
+    S.checkpoint = null; S.autoResume = false;
+    /* 必须立刻落盘：saveNow() 是 120ms 合并写，玩家点完开始再马上刷新，
+       旧续局点还在 localStorage 里，启动会直接把上一局接回来 */
+    try{ saveNow(true); }catch(e){}
+  }
   /* 设置里选过倍速就别每次开局重置：以前 G.speed=1 直接覆盖，喜欢 ×3 的每局都要手动点 */
   G.speed = (S.set && SPEEDS.indexOf(S.set.speed) >= 0) ? S.set.speed : 1;
   /* 每日榜同种子同起点：不同倍速会让模拟步数和随机消耗完全不同，必须锁 ×1 */
@@ -10034,7 +10113,8 @@ function restartRun(){
   /* 主线重开必须立刻废掉旧续局点：结算页/暂停页重开后的 6 秒内刷新，
      旧 checkpoint 仍可能把玩家拉回上一局。练习场保留主线续局点。 */
   if (!wasP){ S.checkpoint = null; try{ saveNow(true); }catch(e){} }
-  startRun(false);
+  /* 练习场重开用 keepCp，别把主线续局点清掉；主线重开仍走默认清档 */
+  startRun(false, null, null, wasP);
   if (wasP){
     G.enemies = []; G.ebullets = []; G.bullets = []; G.gems = []; G.pickups = [];
     G.practice = true;
@@ -11099,9 +11179,11 @@ if (DAILY_LIVE || PRACTICE_LIVE){
   try{ sessionStorage.removeItem('gz_daily'); sessionStorage.removeItem('gz_practice'); sessionStorage.removeItem('gz_live'); }catch(e){}
 }
 try { if (EN_LANG) document.title = 'Horde Tide'; } catch(e){}
-if (!DAILY_LIVE && !PRACTICE_LIVE && (S.autoResume || LIVE) && S.checkpoint && S.checkpoint.needPick !== true){
+if (!DAILY_LIVE && !PRACTICE_LIVE && (S.autoResume || LIVE) && S.checkpoint){
+  /* 启动不再自动跳进续局：高波续局一落地就可能因攒着的经验立刻弹强化三选一，
+     玩家看到的就是“刚开局就选属性、节奏很快”。主菜单保留“继续上一局”，
+     由玩家自己决定什么时候回到旧局；也避免损坏续局在启动阶段被自动拉起来。 */
   S.autoResume = false; saveNow();
-  setTimeout(function(){ if (G && G.state === 'menu') safeResumeRun(); }, 260);
 }
 
 var last = 0;
@@ -11185,8 +11267,9 @@ function frame(ts){
   }
   if (!last) last = ts;
   var rawDt = Math.min((ts-last)/1000, 2);
-  /* 每日挑战走固定步长，可以安全吃掉更大的真实帧间隔；普通模式仍限 0.05 防物理穿透 */
-  var dt = Math.min((ts-last)/1000, (G && G.daily) ? 0.4 : 0.05);
+  /* 任何模式都限在 0.05s：每日挑战若是掉帧到 5fps，0.4s 一步会让敌人/子弹在碰撞检测前
+     直接跳过一大段距离，固定种子局也会出现“明明没碰到却穿过去”的不公平判定。 */
+  var dt = Math.min((ts-last)/1000, 0.05);
   last = ts;
   if (G && G.slowmo > 0){ dt *= 0.35; G.slowmo -= Math.min(rawDt, 0.1); }
   if (G && rawDt > 0.002){
