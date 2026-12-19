@@ -699,7 +699,7 @@ function loadSave(){
     for (var kk3 in mm3){
       if (!_allow[kk3]){ delete mm3[kk3]; continue; }
       var vv3 = Number(mm3[kk3]);
-      if (!isFinite(vv3) || vv3 < 0) mm3[kk3] = 0; else mm3[kk3] = vv3;
+      if (!isFinite(vv3) || vv3 < 0) mm3[kk3] = 0; else mm3[kk3] = Math.min(1e9, Math.floor(vv3));
     }
   });
   /* 每日/今日/连续登录的计数同样要过一遍数字校验 */
@@ -933,7 +933,7 @@ function loadSave(){
     var _dhe = S.dailyHist[_dh];
     if (!_dhe || typeof _dhe !== 'object' || !dayKeyValid(_dhe.d)) continue;
     var _dhb = Number(_dhe.best);
-    _dhe.best = (isFinite(_dhb) && _dhb >= 0) ? Math.min(2000, _dhb) : 0;
+    _dhe.best = (isFinite(_dhb) && _dhb >= 0) ? Math.min(2000, Math.floor(_dhb)) : 0;
     if (_dhKeys[_dhe.d]){ _dhKeys[_dhe.d].best = Math.max(_dhKeys[_dhe.d].best || 0, _dhe.best); continue; }
     _dhKeys[_dhe.d] = _dhe; _dhClean.push(_dhe);
   }
@@ -2522,16 +2522,26 @@ function resumeRun(){
   G.school = cpObj(cp.school) || {}; G.schoolDone = cpObj(cp.schoolDone) || {};
   /* 层数/学派次数必须是数字：手改成 "2" 后 chooseUpgrade 的 +1 会变成字符串拼接，
      下一级再拿它和 max/进化门槛比较就可能永久卡在错误层数 */
-  for (var stk in G.stacks){
-    var stv = cpNum(G.stacks[stk], 0, 0, 99);
-    if (stv > 0) G.stacks[stk] = Math.round(stv); else delete G.stacks[stk];
-  }
+  /* 强化层数只认 UPG 里真实存在的 id，并按该卡自己的 max 夹紧：
+     损坏续局/手改档写进来的幽灵 id 会占构筑面板，超过 max 的层数还能提前满足进化条件。 */
+  (function(){
+    var _upgOk = {};
+    for (var _ui0=0; _ui0<UPG.length; _ui0++) _upgOk[UPG[_ui0].id] = UPG[_ui0].max;
+    for (var stk in G.stacks){
+      if (_upgOk[stk] === undefined){ delete G.stacks[stk]; continue; }
+      var stv = cpNum(G.stacks[stk], 0, 0, 99);
+      if (stv > 0) G.stacks[stk] = Math.min(_upgOk[stk], Math.round(stv)); else delete G.stacks[stk];
+    }
+    var _evoOk = {}, _schOk = {};
+    for (var _ei0=0; _ei0<EVO.length; _ei0++) _evoOk[EVO[_ei0].id] = 1;
+    for (var _si0 in SCHOOLS) _schOk[_si0] = 1;
+    for (var edk in G.evoDone){ if (!_evoOk[edk]) delete G.evoDone[edk]; else G.evoDone[edk] = cpBool(G.evoDone[edk], false); }
+    for (var sdk in G.schoolDone){ if (!_schOk[sdk]) delete G.schoolDone[sdk]; else G.schoolDone[sdk] = cpBool(G.schoolDone[sdk], false); }
+  })();
   for (var sck in G.school){
     var scv = cpNum(G.school[sck], 0, 0, 99);
     if (scv > 0) G.school[sck] = Math.round(scv); else delete G.school[sck];
   }
-  for (var edk in G.evoDone) G.evoDone[edk] = cpBool(G.evoDone[edk], false);
-  for (var sdk in G.schoolDone) G.schoolDone[sdk] = cpBool(G.schoolDone[sdk], false);
   G.mods = (Array.isArray(cp.mods) ? cp.mods : []).map(function(m){
     /* 存档里的 mods 可能被写坏（null / 字符串 / 不存在的 id）：这里读 m.st 会直接抛，
        而整段在一个 try 里，抛出去等于整局异变信息全丢 */
