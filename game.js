@@ -755,9 +755,11 @@ function loadSave(){
     var _msn = Number(S.modSeen[_msx]);
     if (isFinite(_msn) && _msn >= 0) S.modSeen[_msx] = Math.floor(_msn); else delete S.modSeen[_msx];
   }
-  if (!S.daily || typeof S.daily !== 'object' || Array.isArray(S.daily)) S.daily = {date:'', best:0};
+  if (!S.daily || typeof S.daily !== 'object' || Array.isArray(S.daily)) S.daily = {date:'', best:0, kills:0, ran:false, corePaid:false};
   S.daily.date = (typeof S.daily.date === 'string') ? S.daily.date : '';
   S.daily.best = (typeof S.daily.best === 'number' && isFinite(S.daily.best) && S.daily.best >= 0) ? Math.min(2000, S.daily.best) : 0;
+  /* 每日击杀上限：旧档没有 kills 时按 0 处理；手改档写成字符串会让增量变 NaN */
+  S.daily.kills = (typeof S.daily.kills === 'number' && isFinite(S.daily.kills) && S.daily.kills >= 0) ? Math.min(1e9, Math.floor(S.daily.kills)) : 0;
   S.daily.ran = (S.daily.ran === true || S.daily.ran === 1);
   /* corePaid 是“首通星核已领”的标记，"false" 字符串会被当真，第二天重打也拿不到奖励 */
   S.daily.corePaid = (S.daily.corePaid === true || S.daily.corePaid === 1);
@@ -2405,7 +2407,9 @@ function resumeRun(){
   G.runTaken = cpNum(cp.tkn, 0, 0);
   G.bountyDone = cpNum(cp.bountyDone, 0, 0, 1e6); G.expOver = cpNum(cp.expOver, 0, 0, 1e9); G.bountyRef = null;
   G.bountyWave = cpNum(cp.bountyWave, 0, 0, 2000); G.bountyPending = cpNum(cp.bountyPending, 0, 0, 2000); G.gatePending = cpNum(cp.gatePending, 0, 0, 2000); G.bossWaveDone = cpNum(cp.bossWaveDone, 0, 0, 2000); G.questWave = cpNum(cp.questWave, 0, 0, 2000);
-  G.cycle = cpNum(cp.cycle, 1, 1, 99);
+  /* 周目上限必须和 set.cycle 的 1000 一致：继续到 99 会把 100+ 周目的续局
+     悄悄降回 99 周目，敌人血量/速度变低，结算页的周目也对不上 */
+  G.cycle = cpNum(cp.cycle, 1, 1, 1000);
   G.swords = cpNum(cp.swords, 0, 0, 3);
   G.rerollExtra = cpNum(cp.rerollExtra, 0, 0, 20);
   G.swordDmg = cpBool(cp.swordDmg,false); G.swordCool = [0,0,0]; G.swordBlock = cpNum(cp.swordBlock, 0, 0, 1e6);
@@ -8602,21 +8606,27 @@ function settleRun(){
     S.stats.kills += G.kills;
     S.checkpoint = null;
   } else {
-    /* 每日挑战不进最佳波次，但击杀是真实杀出来的：
-      不计入「累计击杀 3000」的话，每天打每日反而永远推不动长期成就 */
-    S.stats.kills += G.kills;
+    /* 每日挑战不进最佳波次，但击杀按“当日最高击杀”的增量计入长期成就：
+       同一日期反复重开不能把 G.kills 一遍遍累加，否则 3000 击杀可以无限刷。 */
+    if (!S.daily || S.daily.date !== G.dailyKey) S.daily = {date:G.dailyKey, best:0, corePaid:false, ran:false, kills:0};
     /* 局数同理：只玩每日的玩家「十局老兵」永远空着。固定种子能无限重开，
        所以同一日期只计一局，既算完成过一局，又不能拿来刷局数 */
-    if (!S.daily || S.daily.date !== G.dailyKey) S.daily = {date:G.dailyKey, best:0, corePaid:false, ran:false};
+    /* 只算首局又会让首局低的玩家永远吃亏，所以按历史最高击杀的增量补。 */
+    var _dkPrev = (typeof S.daily.kills === 'number' && isFinite(S.daily.kills) && S.daily.kills >= 0) ? Math.floor(S.daily.kills) : 0;
+    var _dkAdd = Math.max(0, (G.kills || 0) - _dkPrev);
+    if (_dkAdd > 0) S.stats.kills += _dkAdd;
+    S.daily.kills = Math.max(_dkPrev, G.kills || 0);
     if (!S.daily.ran){ S.stats.runs++; S.daily.ran = true; }
   }
   try { sessionStorage.removeItem('gz_live'); } catch(e){}
   if (!G.daily && G.wave >= 50){
-    S.set.cycle = (S.set.cycle || 1) + 1;
+    /* 与 loadSave 的 max 1000 对齐：1000 周目再 +1 会被下次启动悄悄夹回 1000，
+       玩家会以为“打完 50 波却没进下一周目” */
+    S.set.cycle = Math.min(1000, (S.set.cycle || 1) + 1);
     G.cycleUp = S.set.cycle;
   }
   if (G.daily){
-    if (!S.daily || S.daily.date !== G.dailyKey) S.daily = {date:G.dailyKey, best:0, corePaid:false, ran:true};
+    if (!S.daily || S.daily.date !== G.dailyKey) S.daily = {date:G.dailyKey, best:0, corePaid:false, ran:true, kills:G.kills || 0};
     G.dailyPrevBest = S.daily.best || 0;   /* 结算页要用它做“每日榜”对比，不能被本局成绩顶掉 */
     if (G.wave > S.daily.best) S.daily.best = G.wave;
     /* 历史每日最佳按日期留一条，战绩页画近 7 日曲线 */
@@ -9575,7 +9585,11 @@ function reviveRun(){
       S.today = sn0.today; S.quests = sn0.quests; S.runsCap = sn0.runsCap; S.checkpoint = sn0.checkpoint;
       S.bestCy = sn0.bestCy || 1; S.daily = sn0.daily; S.streak = sn0.streak;
       if (sn0.dailyHist) S.dailyHist = sn0.dailyHist;
-      if (S.set){ S.set.cycle = sn0.setCycle || 1; S.set.hellClear = sn0.hellClear; S.set.gradeBest = sn0.gradeBest || null; }
+      if (S.set){
+        var _sc0 = Number(sn0.setCycle);
+        S.set.cycle = (isFinite(_sc0) && _sc0 >= 1) ? Math.min(1000, Math.floor(_sc0)) : 1;
+        S.set.hellClear = sn0.hellClear; S.set.gradeBest = sn0.gradeBest || null;
+      }
       G.settled = false; G.lastCore = 0; G.hellBonus = 0; G.coreParts = null;
       /* v124：周目提升/成就横幅属于本次结算的产物，随结算一起撤回；
          否则 50 波死亡复活后，下一局低波次结算会错误显示「已解锁第 2 周目」 */
@@ -10440,7 +10454,7 @@ function exportSaveObj(statOnly){
            monKills: S.monKills, bossBook: S.bossBook, modSeen: S.modSeen, modBest: S.modBest,
            ach: S.ach, achPaid: S.achPaid, quests: S.quests,
            today: S.today, streak: S.streak, charBest: S.charBest, coreEarned: S.coreEarned,
-           dailyHist: S.dailyHist, partial: 1 };
+           daily: S.daily, dailyHist: S.dailyHist, partial: 1 };
 }
 function downloadSaveText(txt, statOnly){
   var nm = (EN_LANG ? 'horde-tide-' : '怪潮幸存者-')
@@ -10461,7 +10475,7 @@ function importSaveObject(obj){
   if (obj.v === undefined) obj.v = 2;
   if (obj.partial || (obj.stats && obj.core === undefined && obj.set === undefined)){
     var keys = ['stats','runs','runsCap','best','bestCy','bestByDiff','gradeByDiff','cycBest','monKills','bossBook','modSeen','modBest','ach','achPaid','quests',
-                'today','streak','charBest','coreEarned','dailyHist'];
+                'today','streak','charBest','coreEarned','daily','dailyHist'];
     var _impAchKeys = [];
     for (var ki2=0; ki2<keys.length; ki2++){
       var kk2 = keys[ki2], vv2 = obj[kk2];
