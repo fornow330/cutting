@@ -1345,11 +1345,13 @@ function newGame(){
     });
   }
 
-  /* 开局补给：脚边撒两枚晶体，warmup 时不用干站着 */
+  /* 开局补给：脚边撒三枚小晶体，warmup 时不用干站着。
+     合计 6 经验必须低于首级 8：原来三枚各 5 点，开场上手自动吸取后
+     1 秒内直接连升两级、连弹两次选卡，玩家感觉“开局就强制选属性、节奏太快”。 */
   var starterGems = [
-    {x:p.x+118, y:p.y-16, v:5, pull:false, age:0},
-    {x:p.x-104, y:p.y+58, v:5, pull:false, age:0},
-    {x:p.x+22, y:p.y-126, v:5, pull:false, age:0}
+    {x:p.x+118, y:p.y-16, v:2, pull:false, age:0},
+    {x:p.x-104, y:p.y+58, v:2, pull:false, age:0},
+    {x:p.x+22, y:p.y-126, v:2, pull:false, age:0}
   ];
 
   return {
@@ -1659,9 +1661,11 @@ function addDmg(x,y,v,big,ent){
 
 /* 治疗衰减：每波恢复量超过生命上限 40% 后，后续治疗仅 25% 生效 */
 function healPlayer(amt){
+  /* 先判 G 再取 player：返回菜单后残留的定时回调/外部调试调用不能再把整段脚本打断 */
+  if (!G || !G.player) return 0;
   var p = G.player;
   amt = Number(amt);
-  if (!p || !isFinite(amt) || amt <= 0) return 0;
+  if (!isFinite(amt) || amt <= 0) return 0;
   var cap = p.hpMax * 0.4;
   var used = G.waveHeal || 0;
   var eff = amt;
@@ -4152,7 +4156,10 @@ function updateQuest(){
   /* 支线只在本波有效：换波就作废。原来不清理，下一波 wtaken 被清零，
      "本波不受伤"会和 0 比出恒真，白送金币与增伤（真 bug，已复现） */
   if (typeof q.wave0 === 'number' && G.wave !== q.wave0){ G.quest = null; return; }
-  var ok = (q.type === 'nohit') ? (G.wtaken - q.taken0 <= 0 && G.waveT > 12)
+  /* 无伤支线要接近整波结束才算过：原来只要求撑过 12 秒，
+     之后挨打也不影响，和“本波不受伤”的提示不符，等于半程就白送增伤。
+     留 1 秒判定窗，避开通关帧里 waveStart 先换波、支线还没来得及结算的问题。 */
+  var ok = (q.type === 'nohit') ? (G.wtaken - q.taken0 <= 0 && G.waveT >= Math.max(12, G.waveLen - 1))
                                : (G.kills - q.kills0 >= q.need);
   if (!ok) return;
   q.done = true;
