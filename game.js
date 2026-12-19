@@ -689,7 +689,8 @@ function loadSave(){
   /* 图鉴筛选同样是字符串 "false" 会被当真；只认 1/true */
   S.set.upgFilter = (S.set.upgFilter === 1 || S.set.upgFilter === '1' || S.set.upgFilter === true) ? 1 : 0;
   var _hc0 = Number(S.set.hellClear);
-  S.set.hellClear = (isFinite(_hc0) && _hc0 >= 0) ? Math.floor(_hc0) : 0;
+  /* 地狱首通标记也只可能落在 1..1000 周目：导入档写十亿会让首通奖励永远不再触发 */
+  S.set.hellClear = (isFinite(_hc0) && _hc0 >= 0) ? Math.min(1000, Math.floor(_hc0)) : 0;
   if (typeof S.set.lastQ !== 'string') S.set.lastQ = '';
   /* 抽取统计/异变遭遇次数：图鉴百分比与最近一局对比会读出 NaN */
   ['pickStats','modSeen'].forEach(function(mk3){
@@ -737,7 +738,8 @@ function loadSave(){
     var _rlvN = Number(_rr0.lv); _rr0.lv = (isFinite(_rlvN) && _rlvN >= 1) ? Math.min(LEVEL_CAP, Math.round(_rlvN)) : 1;
     var _rkN = Number(_rr0.k); _rr0.k = (isFinite(_rkN) && _rkN >= 0) ? Math.min(1e9, Math.round(_rkN)) : 0;
     var _rcN = Number(_rr0.core); _rr0.core = (isFinite(_rcN) && _rcN >= 0) ? Math.min(1e9, Math.round(_rcN)) : 0;
-    var _rcyN = Number(_rr0.cy); _rr0.cy = (isFinite(_rcyN) && _rcyN >= 1) ? Math.min(99, Math.round(_rcyN)) : 1;
+    /* 和 set.cycle / G.cycle 的 1000 周目上限一致：夹到 99 会让 100+ 周目的战绩行显示成 99 */
+    var _rcyN = Number(_rr0.cy); _rr0.cy = (isFinite(_rcyN) && _rcyN >= 1) ? Math.min(1000, Math.round(_rcyN)) : 1;
     var _rmuN = Number(_rr0.mu); _rr0.mu = (isFinite(_rmuN) && _rmuN > 0) ? Math.min(100, Math.round(_rmuN)) : 0;
     /* 导入档把时间写成 1e20 时，战绩页的 new Date(ts) 会是 Invalid Date，表头显示 NaN/NaN。
        真实记录不可能来自未来一天，超出就当作无时间记录，渲染时显示“—”。 */
@@ -802,8 +804,10 @@ function loadSave(){
     var _psn = Number(S.pickStats[_psx]);
     if (isFinite(_psn) && _psn >= 0) S.pickStats[_psx] = Math.floor(_psn); else delete S.pickStats[_psx];
   }
-  if (typeof S.set.hudInfo !== 'boolean') S.set.hudInfo = true;
-  if (typeof S.set.autoPause !== 'boolean') S.set.autoPause = true;
+  /* 这几个开关不能只补默认值：导入 JSON/文本里的 "false" 字符串在 JS 里是真值，
+     会把实时面板、自动暂停、自动降档变成永远打开 */
+  if (typeof S.set.hudInfo !== 'boolean') S.set.hudInfo = !(S.set.hudInfo === false || S.set.hudInfo === 0 || S.set.hudInfo === 'false');
+  if (typeof S.set.autoPause !== 'boolean') S.set.autoPause = !(S.set.autoPause === false || S.set.autoPause === 0 || S.set.autoPause === 'false');
   /* 存档里的数值不做范围校验就是坑：uiScale=99 会让整个界面溢出屏幕，
      takenTh=0 会让每一波都被标成“重受创”，quality 非法值时设置页两个状态都不亮 */
   var _ui3 = Number(S.set.uiScale);
@@ -823,8 +827,8 @@ function loadSave(){
   /* fpsCap 一直没有消毒：手改成 "60" 之类字符串后，设置页四个档位一个都不亮，限帧也不生效 */
   if ([0, 30, 60, 90, 120].indexOf(Number(S.set.fpsCap)) < 0) S.set.fpsCap = 0;
   else S.set.fpsCap = Number(S.set.fpsCap);
-  if (typeof S.set.autoQ !== 'boolean') S.set.autoQ = true;
-  if (typeof S.set.autoDetail !== 'boolean') S.set.autoDetail = false;
+  if (typeof S.set.autoQ !== 'boolean') S.set.autoQ = !(S.set.autoQ === false || S.set.autoQ === 0 || S.set.autoQ === 'false');
+  if (typeof S.set.autoDetail !== 'boolean') S.set.autoDetail = !!(S.set.autoDetail === true || S.set.autoDetail === 1 || S.set.autoDetail === 'true');
   S.set.vol = Math.min(1, Math.max(0, Number(S.set.vol)));
   S.set.volBgm = Math.min(1, Math.max(0, Number(S.set.volBgm)));
   if (!isFinite(S.set.vol)) S.set.vol = 0.8;
@@ -835,12 +839,17 @@ function loadSave(){
     try{ _rm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }catch(e){}
     S.set.shakeOff = _rm;
   }
-  if (typeof S.set.eco !== 'boolean') S.set.eco = false;
+  if (typeof S.set.eco !== 'boolean') S.set.eco = !!(S.set.eco === true || S.set.eco === 1 || S.set.eco === 'true');
   /* 布尔开关只认 true/1/字符串 "true"：只导战绩/手改档写进来的 "false"
-     在 JS 里是真值，会让关闭的音效、震动、单手模式、性能面板反而全部打开 */
-  ['sfx','bgm','vib','hand','perf'].forEach(function(sbk){
+     在 JS 里是真值，会让关闭的音效、震动、单手模式、性能面板反而全部打开。
+     缺字段时不能一律写成 false：音效/震动默认是开的，旧档没有这几项会被静音。 */
+  var _bDef = {sfx:true, bgm:true, vib:true, hand:false, perf:false, bgmSet:false, shakeManual:false};
+  ['sfx','bgm','vib','hand','perf','bgmSet','shakeManual'].forEach(function(sbk){
     var sbv = S.set[sbk];
-    if (typeof sbv !== 'boolean') S.set[sbk] = (sbv === true || sbv === 1 || sbv === 'true');
+    if (typeof sbv === 'boolean') return;
+    if (sbv === 1 || sbv === '1' || sbv === 'true') S.set[sbk] = true;
+    else if (sbv === 0 || sbv === '0' || sbv === 'false' || sbv === null || sbv === undefined) S.set[sbk] = _bDef[sbk];
+    else S.set[sbk] = false;
   });
   if (S.set.sGradeSfx !== undefined && typeof S.set.sGradeSfx !== 'boolean'){
     S.set.sGradeSfx = (S.set.sGradeSfx === true || S.set.sGradeSfx === 1 || S.set.sGradeSfx === 'true');
@@ -1020,6 +1029,14 @@ function loadSave(){
   if (S.diff === 'hard') S.diff = 'normal';
   else if (S.diff === 'nightmare') S.diff = 'inferno';
   if (!DIFF[S.diff]) S.diff = 'normal';
+  /* 读档/导入/恢复默认后把图鉴的两个筛选开关同步到内存：
+     UPGF_ON / ACH_F 在文件后半段才初始化，启动时先按默认值跑，loadSave 后如果不补，
+     刷新前选中的「只看未锁/只看未达成」会被悄悄重置成全部。 */
+  try{
+    ACH_F = (S.set && S.set.achFilter) ? 1 : 0;
+    UPGF_ON = (S.set && S.set.upgFilter) ? 1 : 0;
+    UPG_F = UPGF_ON ? 'unl' : 'all';
+  }catch(e){}
 }
 /* 图鉴"只看未锁"筛选要记住：刷新后不能自己跳回"全部" */
 try{ UPGF_ON = (S && S.set && S.set.upgFilter) ? 1 : 0; UPG_F = UPGF_ON ? 'unl' : 'all'; }catch(e){}
@@ -9671,9 +9688,14 @@ function questToday(){
      数值缺了 += 一路把 NaN 传下去，这里补一次 */
   var q = S.quests;
   if (!q.paid || typeof q.paid !== 'object' || Array.isArray(q.paid)) q.paid = {};
-  if (typeof q.runs !== 'number' || !isFinite(q.runs)) q.runs = 0;
-  if (typeof q.boss !== 'number' || !isFinite(q.boss)) q.boss = 0;
-  if (typeof q.best !== 'number' || !isFinite(q.best)) q.best = 0;
+  /* paid 只认 true/1：导入档/手改档写 "false" 是字符串真值，会让任务显示已完成、
+     但结算里 !q.paid[id] 为假，30 星核永远发不出来 */
+  for (var _qpk in q.paid){
+    if (q.paid[_qpk] !== true && q.paid[_qpk] !== 1) delete q.paid[_qpk];
+  }
+  q.runs = (typeof q.runs === 'number' && isFinite(q.runs) && q.runs >= 0) ? Math.min(1e9, Math.floor(q.runs)) : 0;
+  q.boss = (typeof q.boss === 'number' && isFinite(q.boss) && q.boss >= 0) ? Math.min(1e9, Math.floor(q.boss)) : 0;
+  q.best = (typeof q.best === 'number' && isFinite(q.best) && q.best >= 0) ? Math.min(2000, Math.floor(q.best)) : 0;
   return q;
 }
 
@@ -11183,6 +11205,9 @@ window.addEventListener('orientationchange', function(){
   });
 })();
 loadSave();
+/* 读档前 applyHand/resize 只能拿到默认存档：用户存过的单手布局、低画质、省电、倍率缩放
+   在启动时不会生效，要等下一次 resize 才突然变。读档后补一次应用。 */
+try{ applyHand(); applySpeedLabel(); resize(); }catch(e){}
 try{ checkAch(true); }catch(e){}
 try{
   var achFloor = 0;
