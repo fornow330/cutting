@@ -1829,15 +1829,18 @@ function killEnemy(e){
   if (e.bounty){
     G.bountyDone = (G.bountyDone || 0) + 1;
     G.bountyRef = null;
-    coinAdd(45 * cm);
-    G.coresBonus += 3;
+    var bcGold = Math.round(45 * cm), bcCore = 3 + ((modOn('elite') && e.elite) ? 1 : 0);
+    coinAdd(bcGold);
+    G.coresBonus += bcCore;
     G.shake = Math.max(G.shake, 6);
-    toast(EN_LANG ? 'Bounty cleared · +45 Gold +3 Cores' : '悬赏已清除 · +45 金币 +3 星核');
+    toast(EN_LANG ? ('Bounty cleared · +' + bcGold + ' Gold +' + bcCore + ' Cores')
+                  : ('悬赏已清除 · +' + bcGold + ' 金币 +' + bcCore + ' 星核'));
     sfx('coin');
   }
   /* 不再逐笔 Math.round：小数增益（异变倍率 1.4/1.6 等）会被每只怪舍掉，累积少给很多 */
   coinAdd(((e.boss ? 20 : (e.elite ? 6 : ({tank:3, shooter:2}[e.type] || 1))) * cm));
-  if (modOn('elite') && e.elite) G.coresBonus++;
+  /* 悬赏的精英加成已在上面 bcCore 里计入，这里跳过，避免同一只怪 +2 星核 */
+  if (modOn('elite') && e.elite && !e.bounty) G.coresBonus++;
   if (modOn('split') && !e.boss && !e.elite && Math.random() < 0.3){
     /* 分裂怪不能当场 push：正在 for(enemies)/子弹遍历里，新增会被同一遍历立刻命中且绕过上限。记入队列，帧末 updateSpawn 统一生成。 */
     (G.splitQ || (G.splitQ = [])).push({x: e.x, y: e.y});
@@ -2997,8 +3000,10 @@ function spawnWaveContent(){
   else {
     toast(EN_LANG ? ('Wave ' + G.wave) : ('第 ' + G.wave + ' 波'));
     for (var wi=0; wi<3 && wi<G.wave; wi++) spawnEnemy('grunt');
-    if (modOn('swarmlord')) for (var sl=0; sl<6; sl++) spawnEnemy('grunt');
   }
+  /* 虫群领主：首领波以前直接跳进 spawnBoss/补怪分支，导致“每波额外刷 6 只”在每 5 波失效。
+     统一放在分支外，练习场除外。 */
+  if (!G.practice && modOn('swarmlord')){ for (var sl=0; sl<6; sl++) spawnEnemy('grunt'); }
   /* 双生首领以前只写在 else 分支里，首领波永远遇不到这一条异变。
      现在首领波也叠一对，但血量/伤害再砍一档，别让一局同时吃三个首领 */
   if (modOn('twin')){
@@ -4194,7 +4199,7 @@ function startPractice(){
 /* --- 敌人 --- */
 function updateEnemies(dt){
   var p = G.player, e, i;
-  var _mBarrage = modOn('barrage'), _mSniper = modOn('sniper');
+  var _mBarrage = modOn('barrage'), _mSniper = modOn('sniper'), _mFrenzy = modOn('frenzy');
   for (i=0;i<G.enemies.length;i++){
     e = G.enemies[i];
     if (e.dead) continue;
@@ -4214,13 +4219,18 @@ function updateEnemies(dt){
 
     if (e.boss){
       bossAct(e, dt, p);
-    } else if (e.type === 'shooter'){
-      if (d > 330) { e.x += ux*e.spd*dt; e.y += uy*e.spd*dt; }
-      else if (d < 240) { e.x -= ux*e.spd*dt; e.y -= uy*e.spd*dt; }
-      else { e.x += -uy*e.spd*0.55*dt; e.y += ux*e.spd*0.55*dt; }
     } else {
-      e.x += ux*e.spd*dt;
-      e.y += uy*e.spd*dt;
+      /* 濒死狂化：普通怪/精英掉到 35% 血以下也要 +50% 移速。
+         以前只在 bossAct 里判断，异变文案说“敌人”，实际只有首领吃得到。 */
+      var fzSpd = (_mFrenzy && e.hpMax > 0 && e.hp < e.hpMax*0.35) ? e.spd * 1.5 : e.spd;
+      if (e.type === 'shooter'){
+        if (d > 330) { e.x += ux*fzSpd*dt; e.y += uy*fzSpd*dt; }
+        else if (d < 240) { e.x -= ux*fzSpd*dt; e.y -= uy*fzSpd*dt; }
+        else { e.x += -uy*fzSpd*0.55*dt; e.y += ux*fzSpd*0.55*dt; }
+      } else {
+        e.x += ux*fzSpd*dt;
+        e.y += uy*fzSpd*dt;
+      }
     }
 
     /* 远程小怪与精英（开关在循环外取一次，别每只怪反复查缓存） */
