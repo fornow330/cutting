@@ -2269,8 +2269,12 @@ function saveCheckpoint(persist, force){
         done: !!G.quest.done, wave0: G.quest.wave0
       } : null),
       /* 守关（第 10/20/… 波的重甲）不存就会在续局时重新 spawn，50 秒计时和塔血一起回满 */
-      /* 选卡中被刷新/切后台，卡片不存就永久作废：记一个待选标记，续局重新发牌 */
+      /* 选卡中被刷新/切后台不能只记“有待选”：重新发牌等于白送一次重抽，
+         玩家可以反复刷新刷出想要的卡。把当前 3 张的 kind/id 一起存下来。 */
       needPick: G.state === 'levelup',
+      picks: (G.state === 'levelup' && typeof pendingPicks !== 'undefined' && pendingPicks && pendingPicks.length)
+        ? pendingPicks.map(function(pk0){ return {kind: pk0.kind, id: pk0.def.id}; })
+        : null,
       gateDoneWave: G.gateDoneWave || 0, enrageW: G.enrageW || 0,
       gate: (G.gate && G.gate.e && G.gate.e.hp > 0) ? {t:G.gate.t, max:G.gate.max, hp:G.gate.e.hp, x:G.gate.e.x, y:G.gate.e.y} : null,
       /* 首领本体必须入档：只存 bossWaveDone 不够，刷新时 boss 还活着但副本不在，
@@ -2937,7 +2941,34 @@ function resumeRun(){
   /* waveStart 在 resuming 里跳过了存档，这里把"钉回存档值后的状态"补存一次，
      否则内存与存档不一致，下次继续又会从旧血值算起 */
   if (cpBool(cp.needPick,false) && G.state === 'playing'){
-    try{ showUpgrade(); }catch(e){}
+    /* 有 pick 快照就原样恢复同一组三选一；只有旧档/坏档才重新发牌。
+       否则刷新一次就换一组卡，等于无限免费重抽。 */
+    var _cpPicks = Array.isArray(cp.picks) ? cp.picks : null;
+    var _restoredPicks = [];
+    if (_cpPicks){
+      for (var _pi=0; _pi<_cpPicks.length && _pi<3; _pi++){
+        var _pk0 = _cpPicks[_pi];
+        if (!_pk0 || typeof _pk0 !== 'object' || typeof _pk0.id !== 'string') continue;
+        if (_pk0.kind === 'evo'){
+          for (var _pe=0; _pe<EVO.length; _pe++){
+            if (EVO[_pe].id === _pk0.id){ _restoredPicks.push({kind:'evo', def:EVO[_pe]}); break; }
+          }
+        } else if (_pk0.kind === 'upg'){
+          for (var _pu=0; _pu<UPG.length; _pu++){
+            if (UPG[_pu].id === _pk0.id){ _restoredPicks.push({kind:'upg', def:UPG[_pu]}); break; }
+          }
+        }
+      }
+    }
+    if (_restoredPicks.length){
+      G.state = 'levelup';
+      JOY.active = false; JOY.dx = 0; JOY.dy = 0;
+      G.rerolls = cpNum(cp.rerolls, 2 + (G.rerollExtra || 0), 0, 2 + (G.rerollExtra || 0));
+      renderPicks(_restoredPicks);
+      showScreen('scrLevel');
+    } else {
+      try{ showUpgrade(); }catch(e){}
+    }
   }
   /* 重抽次数是本级一次性资源：showUpgrade 每次发牌都会重置成 2，读档要把它压回存档值，
      否则选卡界面刷新一次就白捡 2 次重抽 */
@@ -8260,7 +8291,9 @@ function showUpgrade(){
   G.state = 'levelup';
   JOY.active = false; JOY.dx = 0; JOY.dy = 0;
   sfx('level');
-  /* 发牌瞬间落档：否则刷新时 checkpoint 还写着 needPick=false，三选一直接丢。 */
+  /* 发牌瞬间落档：否则刷新时 checkpoint 还写着 needPick=false，三选一直接丢。
+     先把 pendingPicks 写好，续局才能恢复同一组卡而不是免费重抽。 */
+  pendingPicks = picks;
   try{ saveCheckpoint(); }catch(e){}
   renderPicks(picks);
   showScreen('scrLevel');
