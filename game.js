@@ -810,10 +810,16 @@ function loadSave(){
     var _psn = Number(S.pickStats[_psx]);
     if (isFinite(_psn) && _psn >= 0) S.pickStats[_psx] = Math.floor(_psn); else delete S.pickStats[_psx];
   }
-  /* 这几个开关不能只补默认值：导入 JSON/文本里的 "false" 字符串在 JS 里是真值，
+  /* 这几个开关不能只补默认值：导入 JSON/文本里的 "false"/"0" 字符串在 JS 里是真值，
      会把实时面板、自动暂停、自动降档变成永远打开 */
-  if (typeof S.set.hudInfo !== 'boolean') S.set.hudInfo = !(S.set.hudInfo === false || S.set.hudInfo === 0 || S.set.hudInfo === 'false');
-  if (typeof S.set.autoPause !== 'boolean') S.set.autoPause = !(S.set.autoPause === false || S.set.autoPause === 0 || S.set.autoPause === 'false');
+  var _boolDef = function(v, dflt){
+    if (typeof v === 'boolean') return v;
+    if (v === 1 || v === '1' || v === 'true') return true;
+    if (v === 0 || v === '0' || v === 'false') return false;
+    return dflt;
+  };
+  S.set.hudInfo = _boolDef(S.set.hudInfo, true);
+  S.set.autoPause = _boolDef(S.set.autoPause, true);
   /* 存档里的数值不做范围校验就是坑：uiScale=99 会让整个界面溢出屏幕，
      takenTh=0 会让每一波都被标成“重受创”，quality 非法值时设置页两个状态都不亮 */
   var _ui3 = Number(S.set.uiScale);
@@ -833,8 +839,8 @@ function loadSave(){
   /* fpsCap 一直没有消毒：手改成 "60" 之类字符串后，设置页四个档位一个都不亮，限帧也不生效 */
   if ([0, 30, 60, 90, 120].indexOf(Number(S.set.fpsCap)) < 0) S.set.fpsCap = 0;
   else S.set.fpsCap = Number(S.set.fpsCap);
-  if (typeof S.set.autoQ !== 'boolean') S.set.autoQ = !(S.set.autoQ === false || S.set.autoQ === 0 || S.set.autoQ === 'false');
-  if (typeof S.set.autoDetail !== 'boolean') S.set.autoDetail = !!(S.set.autoDetail === true || S.set.autoDetail === 1 || S.set.autoDetail === 'true');
+  S.set.autoQ = _boolDef(S.set.autoQ, true);
+  S.set.autoDetail = _boolDef(S.set.autoDetail, false);
   S.set.vol = Math.min(1, Math.max(0, Number(S.set.vol)));
   S.set.volBgm = Math.min(1, Math.max(0, Number(S.set.volBgm)));
   if (!isFinite(S.set.vol)) S.set.vol = 0.8;
@@ -843,9 +849,10 @@ function loadSave(){
   if (typeof S.set.shakeOff !== 'boolean'){
     var _rm = false;
     try{ _rm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }catch(e){}
-    S.set.shakeOff = _rm;
+    /* 导入档里的 "false"/0 不能回落到系统偏好：那会把用户明确关掉的震动重新打开 */
+    S.set.shakeOff = _boolDef(S.set.shakeOff, _rm);
   }
-  if (typeof S.set.eco !== 'boolean') S.set.eco = !!(S.set.eco === true || S.set.eco === 1 || S.set.eco === 'true');
+  S.set.eco = _boolDef(S.set.eco, false);
   /* 布尔开关只认 true/1/字符串 "true"：只导战绩/手改档写进来的 "false"
      在 JS 里是真值，会让关闭的音效、震动、单手模式、性能面板反而全部打开。
      缺字段时不能一律写成 false：音效/震动默认是开的，旧档没有这几项会被静音。 */
@@ -854,7 +861,10 @@ function loadSave(){
     var sbv = S.set[sbk];
     if (typeof sbv === 'boolean') return;
     if (sbv === 1 || sbv === '1' || sbv === 'true') S.set[sbk] = true;
-    else if (sbv === 0 || sbv === '0' || sbv === 'false' || sbv === null || sbv === undefined) S.set[sbk] = _bDef[sbk];
+    /* 明确写 0/"0"/"false" 是关闭；只有缺字段（null/undefined）才回落到默认。
+       以前把显式 false 也回落到默认，导致导入档里关掉的音效/震动被重新打开 */
+    else if (sbv === 0 || sbv === '0' || sbv === 'false') S.set[sbk] = false;
+    else if (sbv === null || sbv === undefined) S.set[sbk] = _bDef[sbk];
     else S.set[sbk] = false;
   });
   if (S.set.sGradeSfx !== undefined && typeof S.set.sGradeSfx !== 'boolean'){
@@ -988,7 +998,9 @@ function loadSave(){
   _nf(S, 'core', 0);
   /* v167：主菜单“存档更新”读的是 _savedAt，坏档/旧档没有这个键时不能显示 Invalid Date */
   _nf(S, '_savedAt', 0);
-  if (S._savedAt < 0) S._savedAt = 0;
+  /* 导入档可以写 1e300：new Date(1e300) 是 Invalid Date，主菜单“存档更新”会显示 NaN.NaN。
+     存档时间不可能来自未来一天，超出范围直接当作无时间记录。 */
+  if (S._savedAt < 0 || S._savedAt > Date.now() + 86400000) S._savedAt = 0;
   if (S.best && typeof S.best === 'object'){ _nf(S.best,'wave',0); _nf(S.best,'time',0); _nf(S.best,'kills',0); }
   else S.best = {wave:0, time:0, kills:0};
   if (!S.bestByDiff || typeof S.bestByDiff !== 'object') S.bestByDiff = {};
@@ -2533,8 +2545,14 @@ function resumeRun(){
     var _pcN = Math.round(Number(pp.pierce));
     pp.pierce = isFinite(_pcN) ? Math.max(0, Math.min(99, _pcN)) : 0;
     /* 这几个值为 0 或负会直接出事：expNext 为 0 → addExp 的 while 永远减不掉经验，
-       hpMax 为 0 → 血条上限归零、hp 被钳成 0 却还活着 */
-    if (!(pp.expNext > 0)) pp.expNext = 8;
+       hpMax 为 0 → 血条上限归零、hp 被钳成 0 却还活着。
+       等级必须先取整/夹紧：旧档只有整数级，坏档写 1.5 会让面板和经验曲线一起出错 */
+    pp.level = Math.floor(Math.max(1, Math.min(LEVEL_CAP, Number(pp.level) || 1)));
+    /* 缺失/坏掉的 expNext 以前一律回落 8：v168 新局首级阈值已改成 14，
+       继续旧续局仍会在第 3 杀就弹选卡。首级统一按 14 走，其它等级按当前成长曲线补算 */
+    if (!(pp.expNext > 0) || (pp.level === 1 && pp.expNext < 14)){
+      pp.expNext = pp.level === 1 ? 14 : Math.min(1e12, Math.round(8 * Math.pow(1.19, pp.level - 1)));
+    }
     if (!(pp.hpMax > 0)) pp.hpMax = 100;
     if (!(pp.rate > 0)) pp.rate = 1.6;
     if (!(pp.dmg > 0)) pp.dmg = 12;
@@ -6618,6 +6636,7 @@ function renderMenu(){
       if (host3 && host3.parentNode) host3.parentNode.insertBefore(ms2, host3.nextSibling);
     }
     var st2 = S._savedAt || 0;
+    if (st2 && !isFinite(new Date(st2).getTime())) st2 = 0;
     if (st2){
       var d2 = new Date(st2);
       ms2.textContent = (EN_LANG ? 'Saved ' : '存档更新 ')
@@ -8104,7 +8123,7 @@ function renderSettings(){
     + '<div class="toggle-row"><div class="info"><h4>' + (EN?'Frame cap':'帧率上限') + '</h4><p>'
       + (EN?'Cap redraw rate; lower saves battery on phones':'限制重绘帧率；手机发热时压到 60 更稳') + '</p></div>'
       + '<div style="display:flex;gap:5px">'
-      + [[0,EN?'No cap':'不限'],[60,'60'],[90,'90'],[120,'120']].map(function(fp){
+      + [[0,EN?'No cap':'不限'],[30,'30'],[60,'60'],[90,'90'],[120,'120']].map(function(fp){
           var onf = (S.set.fpsCap || 0) === fp[0];
           return '<button class="btn ghost" data-fps="' + fp[0] + '" style="padding:5px 7px;font-size:11px;margin:0;'
             + (onf ? 'border-color:#c8a24e;color:#c8a24e' : 'opacity:.6') + '">' + fp[1] + '</button>';
