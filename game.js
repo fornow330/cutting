@@ -1092,9 +1092,13 @@ function saveNow(immediate){
 var _saveWarned = false;
 function saveNowReal(){
   S.v = 2;
+  /* 时间戳先写进待存对象，写入成功才保留；三次都失败就回滚。
+     原来成功后再赋值，会让 localStorage 里永远存的是“上一次”的保存时间；
+     写成一开始就赋值则失败时又会显示成功，两种情况都要避开。 */
+  var _prevSavedAt = S._savedAt;
   S._savedAt = Date.now();
   var txt = '';
-  try{ txt = JSON.stringify(S); }catch(e){ return; }
+  try{ txt = JSON.stringify(S); }catch(e){ S._savedAt = _prevSavedAt; return; }
   try{ localStorage.setItem(SAVE_KEY, txt); return; }catch(e){}
   /* 配额满：清缓存/旧备份后重试，仍不行就精简战绩再试 */
   purgeBigCaches();
@@ -1107,6 +1111,7 @@ function saveNowReal(){
     localStorage.setItem(SAVE_KEY, txt);
     return;
   }catch(e){}
+  S._savedAt = _prevSavedAt;
   /* 三次都写不进去：多半是无痕/隐私模式或站点存储被禁用。别静默失败，让玩家知道进度不会保存 */
   if (!_saveWarned){
     _saveWarned = true;
@@ -2375,7 +2380,19 @@ function saveCheckpoint(persist, force){
       evoDone: JSON.parse(JSON.stringify(G.evoDone || {})),
       school: JSON.parse(JSON.stringify(G.school || {})),
       schoolDone: JSON.parse(JSON.stringify(G.schoolDone || {})),
-      mods: (G.mods || []).map(function(m){ return m ? {id:m.id, name:m.name, tip:m.tip, st:m.st} : null; }).filter(Boolean)
+      mods: (G.mods || []).map(function(m){
+        if (!m) return null;
+        /* st 里的 _ok 只是运行时校验标记：带进存档后，resume 的 ensureModSt 会以为已经校验过，
+           手改档只写 {id:'storm',st:{_ok:true}} 就能让 endModifiers 除出 NaN。这里只存数值字段。 */
+        var mst = {};
+        if (m.st && typeof m.st === 'object'){
+          for (var msk in m.st){
+            if (msk === '_ok') continue;
+            if (typeof m.st[msk] === 'number' && isFinite(m.st[msk])) mst[msk] = m.st[msk];
+          }
+        }
+        return {id:m.id, name:m.name, tip:m.tip, st:mst};
+      }).filter(Boolean)
     };
     /* 每 6 秒的例行存档只更新内存快照；真正落盘放到换波/商店/暂停/退出，
        避免每 6 秒一次 localStorage 同步写卡掉一帧 */
@@ -2459,6 +2476,10 @@ function resumeRun(){
   /* 周目上限必须和 set.cycle 的 1000 一致：继续到 99 会把 100+ 周目的续局
      悄悄降回 99 周目，敌人血量/速度变低，结算页的周目也对不上 */
   G.cycle = cpNum(cp.cycle, 1, 1, 1000);
+  /* 活动区半径必须在 waveStart 之前接回：waveStart 的 spawnWaveContent 用 G.half 决定刷怪范围。
+     原来放到 waveStart 之后才恢复，80 波以后续局会先按 1600 的旧半径刷怪，再把边界缩回 1200，
+     新刷的小怪直接落在圈外。 */
+  G.half = cpNum(cp.half, G.half, 200, 1e5);
   G.swords = cpNum(cp.swords, 0, 0, 3);
   G.rerollExtra = cpNum(cp.rerollExtra, 0, 0, 20);
   G.swordDmg = cpBool(cp.swordDmg,false); G.swordCool = [0,0,0]; G.swordBlock = cpNum(cp.swordBlock, 0, 0, 1e6);
@@ -2616,9 +2637,11 @@ function resumeRun(){
     for (var mz=0; mz<MODS.length; mz++) if (MODS[mz].id === m.id){ known = true; break; }
     if (!known) return null;
     var st = cpObj(m.st) || {};
-    /* 全部字段过一遍默认值（不只是计时器）：endModifiers 要拿乘数做除法，缺一项就是 NaN */
+    /* 必须在 ensureModSt 之前删 _ok：旧存档/手改档带着 _ok:true 时，
+       校验函数会以为字段已验证而直接跳过，缺的乘数会被 endModifiers 除成 Infinity/NaN */
+    if (st && st._ok !== undefined) delete st._ok;
     ensureModSt(st);
-    if (st._ok) delete st._ok;   /* 校验标记不进存档，读回来要重新校验一次 */
+    if (st._ok) delete st._ok;   /* 校验标记不进运行时，下次存档重新写一次 */
     return {id:m.id, name:(typeof m.name === 'string' ? m.name : ''), tip:(typeof m.tip === 'string' ? m.tip : ''), st:st};
   }).filter(Boolean);
   G.escortT = 0; G.meteorT2 = 0;
@@ -2767,9 +2790,8 @@ function resumeRun(){
   }
   G.resuming = false;
   G.waveT = cpNum(cp.waveT, 0, 0, Math.max(0, G.waveLen - 1));
-  /* 活动区半径、重抽次数、毒圈/猎手/守点：读档要精确回到存档那一刻，否则刷新页面就能把毒圈缩回满、
-     能白捡 2 次重抽、高波次还能把已经收缩的边界瞬间放回满值 */
-  G.half = cpNum(cp.half, G.half, 200, 1e5);
+  /* 重抽次数、毒圈/猎手/守点：读档要精确回到存档那一刻，否则刷新页面就能把毒圈缩回满、
+     能白捡 2 次重抽。活动区半径 G.half 已在 waveStart 前恢复（刷怪范围要用它），这里不再重复赋值。 */
   G.rerolls = cpNum(cp.rerolls, G.rerolls, 0, 2 + (G.rerollExtra || 0));
   var cfx = cpObj(cp.fx);
   if (cfx){
