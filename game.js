@@ -2262,6 +2262,13 @@ function saveCheckpoint(persist, force){
       dmg: G.runDmg || 0, tkn: G.runTaken || 0,
       rerollExtra: G.rerollExtra || 0,
       swordDmg: !!G.swordDmg, swordBlock: G.swordBlock || 0,
+      /* 飞剑冷却与冲击波/光环计时都是一次性战斗节奏：不入档的话，暂停/切后台回来点继续，
+         已淬锋的飞剑会立刻白打一轮，冲击波/光环也会提前触发。 */
+      swordCool: (G.swordCool || []).slice(0, 3).map(function(v){
+        var n = Number(v);
+        return (isFinite(n) && n > 0) ? Math.min(100, n) : 0;
+      }),
+      shockT: G.shockT || 0, auraT: G.auraT || 0,
       bountyDone: G.bountyDone || 0, expOver: G.expOver || 0,
       /* 本波一次性内容标记：不带档，续局会把悬赏/首领/支线重新发一遍 */
       /* 悬赏实体不入档：刷新生效时把波次标记归零，让续局在 waveExtras 重新刷一只。
@@ -2274,7 +2281,7 @@ function saveCheckpoint(persist, force){
       /* 本波统计与无伤支线进度：不存 wtaken，刷新一下就能把已经挨过的伤害洗成 0，
          “本波不受伤”支线直接白拿；wdmg/wk0 同理会让本波 DPS 与击杀数断层 */
       wdmg: G.wdmg || 0, wtaken: G.wtaken || 0, wk0: G.wk0 || 0,
-      dpsPrev: G.dpsPrev || 0, dpsW: G.dpsW || 0,
+      dpsPrev: G.dpsPrev || 0, dpsW: G.dpsW || 0, dpsPeak: G.dpsPeak || 0,
       /* 这三项以前没入档：重抽次数刷新回满、活动区半径刷新回满、商店商品刷新整组重掷（免费重刷） */
       rerolls: G.rerolls || 0, half: (typeof G.half === 'number' ? G.half : 1600),
       shopSwords: G.shopSwordsAtOpen || 0,
@@ -2483,6 +2490,10 @@ function resumeRun(){
   G.swords = cpNum(cp.swords, 0, 0, 3);
   G.rerollExtra = cpNum(cp.rerollExtra, 0, 0, 20);
   G.swordDmg = cpBool(cp.swordDmg,false); G.swordCool = [0,0,0]; G.swordBlock = cpNum(cp.swordBlock, 0, 0, 1e6);
+  /* 飞剑冷却按存档恢复：之前固定清零，暂停页刷新/续局后淬锋飞剑会立刻再打一轮。 */
+  if (Array.isArray(cp.swordCool)){
+    for (var scI=0; scI<3; scI++) G.swordCool[scI] = cpNum(cp.swordCool[scI], 0, 0, 100);
+  }
   G.saveUsed = cpBool(cp.saveUsed,false);
   G.shopBuys = cpNum(cp.shopBuys, 0, 0, 1e6);
   /* 刷新次数也存：不存的话在商店里刷新页面，本轮刷新价就回到最低档 */
@@ -2672,6 +2683,20 @@ function resumeRun(){
     G.player.level = Math.floor(cpNum(cpPlPre.level, 1, 1, LEVEL_CAP));
     G.cam.x = G.player.x; G.cam.y = G.player.y;
   }
+  /* waveStart 会在下面 cp.shop 恢复之前执行：停商店的续局必须先让 _resumeShop 生效，
+     否则它会先按补给波刷一遍本波内容，closeShop 再刷一遍，怪/首领/悬赏全部翻倍。 */
+  G._resumeShop = false;
+  var cpShopEarly = cpObj(cp.shop);
+  if (cpShopEarly && Array.isArray(cpShopEarly.list) && cpShopEarly.list.length){
+    for (var cse=0; cse<cpShopEarly.list.length; cse++){
+      var cseIt = cpObj(cpShopEarly.list[cse]);
+      if (!cseIt || typeof cseIt.id !== 'string') continue;
+      for (var csp=0; csp<SHOP_POOL.length; csp++){
+        if (SHOP_POOL[csp].id === cseIt.id){ G._resumeShop = true; break; }
+      }
+      if (G._resumeShop) break;
+    }
+  }
   G.resuming = true;
   waveStart();
   /* 首领战续局：waveStart 只会重新挂 3 秒预警，必须把存档里的首领本体和预警接回来。
@@ -2772,6 +2797,9 @@ function resumeRun(){
       };
     }
   }
+  /* waveStart 不知道存档里本波首领已经打完，会按 bossWaveDone=0 重新挂一次预警；
+     如果这里按存档 bossWaveDone===wave 却不清理，续局 3 秒后会白刷一只已领过奖励的首领。 */
+  if (G.bossWaveDone === G.wave) G.bossWarn = null;
   /* 读档保留本波异变：waveStart 的 endModifiers 会整体撤掉异变，撒手会让战力掉回基线、守点/毒圈/猎手消失。这里按存档值重放并重建实体。 */
   var rmods = Array.isArray(cp.mods) ? cp.mods : [];
   if (rmods.length){
@@ -2874,6 +2902,9 @@ function resumeRun(){
   G.wk0 = cpNum(cp.wk0, G.kills, 0, 1e9);
   G.dpsPrev = cpNum(cp.dpsPrev, 0, 0, 1e12);
   G.dpsW = cpNum(cp.dpsW, 0, 0, 1e6);
+  /* 峰值 DPS 是结算页「构筑速览」的一项：不入档的话，刷新后续局会显示“无峰值”，
+     之前打出的最高输出被静默吞掉。 */
+  G.dpsPeak = cpNum(cp.dpsPeak, 0, 0, 1e12);
   /* 续局重建的守关塔要接回存档的剩余时间与血量，否则刷一次页面就白赚 50 秒 */
   if (G.gateDoneWave === G.wave) G.gate = null;
   /* 旧版/边界情况：存档里有激活中的守关塔，但 waveStart 没有在本次波次重新生成它
@@ -3007,6 +3038,10 @@ function resumeRun(){
   G.spawnT = cpNum(cp.spawnT, G.spawnT, 0, 1e4);
   G.escortT = cpNum(cp.escortT, 0, 0, 1e4);
   G.meteorT2 = cpNum(cp.meteorT2, 0, 0, 1e4);
+  /* 冲击波/灼烧光环的剩余冷却也接回：刷新后固定从满冷却开始，
+     本来马上要触发的一轮会被凭空推迟；若存档里已归零，则会立刻连打一轮。 */
+  G.shockT = cpNum(cp.shockT, G.shockT, 0, 100);
+  G.auraT = cpNum(cp.auraT, G.auraT, 0, 100);
   G.expTotal = cpNum(cp.expTotal, 0, 0, 1e12);
   /* waveStart 在 resuming 里跳过了存档，这里把"钉回存档值后的状态"补存一次，
      否则内存与存档不一致，下次继续又会从旧血值算起 */
