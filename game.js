@@ -673,6 +673,10 @@ function loadSave(){
   for (var _mz=0; _mz<MODS.length; _mz++) _modIds[MODS[_mz].id] = 1;
   for (var _uz=0; _uz<UPG.length; _uz++) _pickIds[UPG[_uz].id] = 1;
   for (var _ez=0; _ez<EVO.length; _ez++) _pickIds['evo:' + EVO[_ez].id] = 1;
+  /* 商店锁定键必须是真实商品：坏档/导入档塞垃圾 key 会占满 Object.keys 的 3 个锁定名额，
+     让玩家再也锁不上任何商品，rollShop 却根本看不到这些条目 */
+  var _shopIds = {};
+  for (var _sz=0; _sz<SHOP_POOL.length; _sz++) _shopIds[SHOP_POOL[_sz].id] = 1;
   /* 这些“id→标记”的小表也可能被只导战绩/手改成字符串或数组：
      设置页保存折叠、锁定升级、商店锁定都会直接对其写属性，严格模式下会抛 TypeError */
   ['lockUpg','grpOpen','shopLock'].forEach(function(bk4){
@@ -688,7 +692,7 @@ function loadSave(){
       S.set[bk4] = bo;
     } else {
       if (!bo || typeof bo !== 'object' || Array.isArray(bo)) bo = {};
-      for (var bks in bo){ if (bo[bks] !== true && bo[bks] !== 1) delete bo[bks]; }
+      for (var bks in bo){ if (!_shopIds[bks] || (bo[bks] !== true && bo[bks] !== 1)) delete bo[bks]; }
       S.shopLock = bo;
     }
   });
@@ -2130,6 +2134,9 @@ function waveStart(){
     if (G.hist.length > 24) G.hist.shift();
   }
   G.wdmg = 0; G.wtaken = 0;
+  /* DPS 采样也跟着本波清零：只清 wdmg 不清 dpsPrev，下一波第一次采样会把
+     “0 - 上一波累计伤害”钳成 0，HUD 开波前 0.4 秒显示 DPS 0。峰值保留。 */
+  G.dpsPrev = 0; G.dpsW = 0; G.dpsShow = 0;
   G.wk0 = (G.kills || 0);   /* 每波击杀的起点：结算页要按波拆开看 */
   G.wave++;
   /* 上一波剩不到 3 秒的预警不能带进下一波：否则新波刚开打，旧首领就从玩家背后落地。 */
@@ -2444,7 +2451,14 @@ function resumeRun(){
   if (_cpLocks){
     /* 续局点里的锁也按 true/1 认：手改档写进 "false" 会变成字符串真值，
        续局后白白锁住一件商品，还会把它挤进锁定位 */
-    for (var _lk in _cpLocks){ if (_cpLocks[_lk] === true || _cpLocks[_lk] === 1) keepLocks[_lk] = true; }
+    /* 同时只认补给站真实商品 id：坏档/导入档塞进来的垃圾 key 以前会占满
+       “最多锁 3 件”的名额，玩家进店后一件也锁不上。 */
+    for (var _lk in _cpLocks){
+      if (_cpLocks[_lk] !== true && _cpLocks[_lk] !== 1) continue;
+      for (var _lks=0; _lks<SHOP_POOL.length; _lks++){
+        if (SHOP_POOL[_lks].id === _lk){ keepLocks[_lk] = true; break; }
+      }
+    }
   } else {
     keepLocks = S.shopLock || {};
   }
@@ -3506,7 +3520,10 @@ function updateModifiers(dt){
       if (dist2(p.x,p.y,z.x,z.y) > z.r*z.r && p.invul <= 0 && !G.practice){
         /* 无敌帧（受击后/虚影异变）期间毒圈不扣血；这里不能用 continue，
            否则这一帧后面的守点/陨石/雷链/猎手异变会被一起跳过。 */
-        var zd = 9*dt*armorTaken(p.armor);
+        /* 毒圈以前只吃护甲、不吃“脆弱/承伤加成”，同一只怪撞上来比站在圈里还疼，
+           异变对毒圈完全失效。补上 dmgTake，并拦住坏档造成的非数字伤害。 */
+        var zd = 9*dt*armorTaken(p.armor)*(p.dmgTake || 1);
+        if (!isFinite(zd) || zd < 0) zd = 0;
         p.hp -= zd;
         /* 毒圈也是伤害：不记进承伤，结算的「承受伤害/承伤每秒」就永远少一段 */
         G.wtaken = (G.wtaken || 0) + zd;
@@ -3653,6 +3670,9 @@ function openShop(){
   if (!G || G.state === 'shop') return;
   shopWave = G.wave;
   G.shopRolls = 0;   /* 刷新加价按"本波"算，进新一波要清零，否则一局内永远封顶 12 */
+  /* 已售锁定标记只在本店有效：买过的锁定商品在下一家店重新锁定时，
+     以前会读到上一家店的 sold 记录，永远显示"已售"、怎么点都买不到。 */
+  G.shopSoldLk = {};
   /* 淬锋的解锁门槛按"进店时手上的剑数"冻结：本店里现买满三把不能当场开锋，
      否则同一格先卖剑再卖升级，等于把两次决策压成一次 */
   G.shopSwordsAtOpen = G.swords || 0;
