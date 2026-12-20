@@ -559,10 +559,16 @@ function defaultSave(){
     set:{sfx:true, bgm:true, bgmSet:false, vib:true, vibLv:1, hand:false, fpsCap:0, quality:'high', stick:'fixed', speed:1, cycle:1, keys:'both', volHit:0.8, perf:false, shakeOff:false,
          /* 开关类默认值必须真的落进存档：缺键时 renderSettings 显示"开"，点一下 !undefined 还是"开" */
          autoPause:true, hudInfo:true, dmgSize:'auto', uiScale:1, autoQ:true,
-         /* 恢复默认会整块替换成 defaultSave().set：这两项不在默认表里就会被抹成 undefined */
-         autoDetail:false, takenTh:50, dhSort:0},
+         autoDetail:false, takenTh:50, dhSort:0,
+         /* v167：loadSave 只按这里的键回填。下面这些后期新增的设置不在默认表里，
+            重启后会被丢弃：音量回到 .8、图鉴筛选/搜索词/页签复位、
+            地狱首通 hellClear 归零还能再领一次奖励、已锁升级与折叠状态全丢。 */
+         vol:0.8, volBgm:0.8, padSens:1, eco:false, shakeManual:false,
+         achFilter:0, upgFilter:0, gradeBest:'C', hellClear:0,
+         lastQ:'', lastTab:'mon', menOpen:false, sGradeSfx:true, tipWaveSeen:false,
+         grpOpen:{}, lockUpg:{}, qHist:[]},
     ach:{}, achPaid:{}, tutorial:false, modSeen:{}, modBest:{}, daily:{date:'', best:0, corePaid:false},
-    pickStats:{}, bossBook:{}, checkpoint:null, autoResume:false, lastRescue:0,
+    pickStats:{}, bossBook:{}, checkpoint:null, autoResume:false, lastRescue:0, _savedAt:0,
     /* 这些字段一直在用，但没进默认表：loadSave 只按默认表的键回填，
        于是每次重启都会丢——按难度最佳、按难度评级、各周目最佳、连续登录、怪物击杀、战绩上限 */
     runsCap:30, bestByDiff:{}, gradeByDiff:{}, cycBest:{}, monKills:{}, dailyHist:[],
@@ -980,6 +986,9 @@ function loadSave(){
   /* 历史最佳评级只认 C/B/A/S：坏档写个小写 s 会让弹窗显示非法字母并卡住升级 */
   if (['C','B','A','S'].indexOf(S.set.gradeBest) < 0) S.set.gradeBest = 'C';
   _nf(S, 'core', 0);
+  /* v167：主菜单“存档更新”读的是 _savedAt，坏档/旧档没有这个键时不能显示 Invalid Date */
+  _nf(S, '_savedAt', 0);
+  if (S._savedAt < 0) S._savedAt = 0;
   if (S.best && typeof S.best === 'object'){ _nf(S.best,'wave',0); _nf(S.best,'time',0); _nf(S.best,'kills',0); }
   else S.best = {wave:0, time:0, kills:0};
   if (!S.bestByDiff || typeof S.bestByDiff !== 'object') S.bestByDiff = {};
