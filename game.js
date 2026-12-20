@@ -1343,7 +1343,7 @@ function newGame(){
     coreGain: 1 + 0.10*(m.fortune||0),
     luck:0,
     vx:0, vy:0, mvx:0, mvy:0, smvx:0, smvy:0,
-    level:1, exp:0, expNext:8,
+    level:1, exp:0, expNext:14,
     shock:0, aura:0, aim:-Math.PI/2,
     char: ch.key, charName: ch.name, color: ch.color,
     invul:0, hurtFlash:0
@@ -1374,8 +1374,9 @@ function newGame(){
   }
 
   /* 开局补给：脚边撒三枚小晶体，warmup 时不用干站着。
-     合计 6 经验必须低于首级 8：原来三枚各 5 点，开场上手自动吸取后
-     1 秒内直接连升两级、连弹两次选卡，玩家感觉“开局就强制选属性、节奏太快”。 */
+     首级经验从 8 提到 14：开局 6 颗晶体 + 起始 6 只小怪合计可给 12 经验，
+     原来 8 的门槛下第 3 杀左右（约 8~9 秒）就弹第一次选卡，玩家反馈“开局节奏过快”。
+     14 能把第一次选卡推到清完起始怪之后，又保留晶体作为起步引导。 */
   var starterGems = [
     {x:p.x+118, y:p.y-16, v:2, pull:false, age:0},
     {x:p.x-104, y:p.y+58, v:2, pull:false, age:0},
