@@ -3938,7 +3938,10 @@ function addExp(v){
     /* 每日挑战是独立榜，写进主线最高等级会白拿「进化完成」成就 */
     if (!G.practice && !G.daily && p.level > S.stats.maxLevel) S.stats.maxLevel = p.level;
     if (p.level >= LEVEL_CAP){
+      /* 升级到 120 时这一级剩余的溢出经验也要折金币：原来直接清零，等于最后一颗大晶体白吃 */
+      var _xpCap = Math.max(0, p.exp);
       p.level = LEVEL_CAP; p.exp = 0; p.expNext = 1;
+      if (_xpCap > 0){ coinAdd(Math.round(_xpCap * 2) / 10); G.expOver = (G.expOver || 0) + _xpCap; }
       purgeMagnetPickups();
       showUpgrade();
       return;
@@ -4015,23 +4018,25 @@ function bossAct(e, dt, p){
 /* ================= 玩法扩展：飞剑 / 守关 / 周目规则 / 支线 / 练习场 ================= */
 /* 飞剑：环绕玩家，一把替玩家挡下一次伤害后碎掉；每次商店都能买，最多 3 把 */
 function addBlade(){
-  if ((G.swords || 0) >= 3){ toast(EN_LANG ? 'Flying swords maxed (3)' : '飞剑已满 3 把'); return; }
+  if ((G.swords || 0) >= 3){ toast(EN_LANG ? 'Flying swords maxed (3)' : '飞剑已满 3 把'); return false; }
   G.swords = (G.swords || 0) + 1;
   burst(G.player.x, G.player.y, P.amSoft, 12, 9);
   toast(EN_LANG ? 'Flying sword acquired — it can block one hit for you'
                 : '请得飞剑 · 可替你挡下一次伤害');
+  return true;
 }
 
 function upgradeBlades(){
-  if (G.swordDmg){ toast(EN_LANG ? 'Flying swords already quenched' : '飞剑已淬锋'); return; }
-  if ((G.swords || 0) < 3){ toast(EN_LANG ? 'Collect all 3 flying swords before quenching' : '先凑齐 3 把飞剑再淬锋'); return; }
+  if (G.swordDmg){ toast(EN_LANG ? 'Flying swords already quenched' : '飞剑已淬锋'); return false; }
+  if ((G.swords || 0) < 3){ toast(EN_LANG ? 'Collect all 3 flying swords before quenching' : '先凑齐 3 把飞剑再淬锋'); return false; }
   /* 门槛看"进店时的剑数"：本店刚买满的这次不给开锋 */
-  if ((G.shopSwordsAtOpen || 0) < 3){ toast(EN_LANG ? 'Quenching unlocks at the next Supply Station' : '淬锋要等下一次补给站'); return; }
+  if ((G.shopSwordsAtOpen || 0) < 3){ toast(EN_LANG ? 'Quenching unlocks at the next Supply Station' : '淬锋要等下一次补给站'); return false; }
   G.swordDmg = true;
   G.swordCool = [0,0,0];
   burst(G.player.x, G.player.y, P.amSoft, 22, 13);
   toast(EN_LANG ? 'Flying swords quenched — each graze cuts half of their DPS'
                 : '飞剑淬锋 · 擦到敌人即削掉 DPS 的一半');
+  return true;
 }
 
 /* 淬锋后的飞剑：贴着敌人就造成一次「当前 DPS 的一半」伤害，每把 0.5 秒一次 */
@@ -10616,17 +10621,23 @@ screenRoot.addEventListener('click', function(ev){
   if (tb && S.set){
     S.set.lastTab = tb.getAttribute('data-tab');
     try{ saveNow(); }catch(e){}
-    /* 长按"怪物"页签 = 把记住的页签复位成默认 */
-    if (tb.getAttribute('data-tab') === 'mon'){
+    /* 长按"怪物"页签 = 把记住的页签复位成默认。只在第一次点击时挂一次，
+       原来每次点击都 addEventListener({once:true})，连点几次后长按会叠加多个定时器。 */
+    if (tb.getAttribute('data-tab') === 'mon' && !tb._lpBound){
+      tb._lpBound = 1;
       var lp4 = null;
+      var _lpClear = function(){ if (lp4){ clearTimeout(lp4); lp4 = null; } };
       tb.addEventListener('pointerdown', function(){
+        _lpClear();
         lp4 = setTimeout(function(){
           lp4 = null;
           if (S.set){ S.set.lastTab = 'mon'; try{ saveNow(); }catch(e){} }
           toast(EN_LANG ? 'default tab restored' : '已复位为默认页签');
         }, 600);
-      }, {once:true});
-      tb.addEventListener('pointerup', function(){ if (lp4){ clearTimeout(lp4); lp4 = null; } }, {once:true});
+      });
+      tb.addEventListener('pointerup', _lpClear);
+      tb.addEventListener('pointerleave', _lpClear);
+      tb.addEventListener('pointercancel', _lpClear);
     }
   }
   if (!tb) return;
@@ -11053,7 +11064,9 @@ document.getElementById('buildList').addEventListener('click', function(ev){
   if (!t) return;
   var sp = 70 + (G.swords || 0)*80;
   if (coinNow() < sp){ toast(EN_LANG ? 'Not enough Gold' : '金币不足'); return; }
-  G.coins -= sp; addBlade(); renderShop();
+  /* 先加剑再扣钱：连点/按钮尚未移除时 addBlade 会因满 3 把拒绝，不能白扣金币 */
+  if (!addBlade()) return;
+  G.coins -= sp; renderShop();
   /* 飞剑也是商店交易：不立刻落档，买完刷新会连金币带剑一起回滚 */
   try{ saveCheckpoint(); }catch(e){}
 });
@@ -11063,12 +11076,17 @@ document.getElementById('shopList').addEventListener('click', function(ev){
   if (t.hasAttribute('data-sword')){
     var sp = 70 + (G.swords || 0)*80;
     if (coinNow() < sp){ toast(EN_LANG ? 'Not enough Gold' : '金币不足'); return; }
-    G.coins -= sp; addBlade(); renderShop(); try{ saveCheckpoint(); }catch(e){}; return;
+    if (!addBlade()) return;
+    G.coins -= sp; renderShop(); try{ saveCheckpoint(); }catch(e){}; return;
   }
   if (t.hasAttribute('data-swordup')){
     if (G.swordDmg){ toast(EN_LANG ? 'Blades already quenched' : '飞剑已淬锋'); return; }
+    if ((G.swords || 0) < 3 || (G.shopSwordsAtOpen || 0) < 3){
+      toast(EN_LANG ? 'Tempering unlocks at the next Supply Station' : '淬锋要等下一次补给站'); return;
+    }
     if (coinNow() < 220){ toast(EN_LANG ? 'Not enough Gold' : '金币不足'); return; }
-    G.coins -= 220; upgradeBlades(); renderShop(); try{ saveCheckpoint(); }catch(e){}; return;
+    if (!upgradeBlades()) return;
+    G.coins -= 220; renderShop(); try{ saveCheckpoint(); }catch(e){}; return;
   }
   buyShopItem(parseInt(t.getAttribute('data-shop'), 10));
 });
@@ -11191,6 +11209,8 @@ bind('btnShopReroll', function(){ rerollShop(); });
   if (!el) return;
   var holdT = 0, fired = false;
   el.addEventListener('pointerdown', function(){
+    /* 双指同时按/上一次 pointerup 丢了时，先清旧定时器，避免 600ms 后跑两次买光整店 */
+    clearTimeout(holdT);
     fired = false;
     holdT = setTimeout(function(){ fired = true; buyAllShop(999); }, 600);
   });
