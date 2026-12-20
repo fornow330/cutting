@@ -2661,6 +2661,17 @@ function resumeRun(){
       if (G._resumeShop) break;
     }
   }
+  /* waveStart 会按 G.player 的坐标与等级刷本波内容（首领预警、悬赏、守关等）。
+     续局时 player 的完整恢复在 waveStart 之后，若不先把这三项接回来，
+     这些实体就会围绕新局原点生成、敌人血量也按 Lv1 算。普通怪稍后会被 mobs 快照替换，
+     但首领预警/悬赏/守关/双生不会被替换，位置与强度会明显错位。 */
+  var cpPlPre = cpObj(cp.player);
+  if (cpPlPre){
+    G.player.x = cpNum(cpPlPre.x, G.player.x, -1e5, 1e5);
+    G.player.y = cpNum(cpPlPre.y, G.player.y, -1e5, 1e5);
+    G.player.level = Math.floor(cpNum(cpPlPre.level, 1, 1, LEVEL_CAP));
+    G.cam.x = G.player.x; G.cam.y = G.player.y;
+  }
   G.resuming = true;
   waveStart();
   /* 首领战续局：waveStart 只会重新挂 3 秒预警，必须把存档里的首领本体和预警接回来。
@@ -2777,6 +2788,9 @@ function resumeRun(){
       for (var rmk=0; rmk<MODS.length; rmk++){ if (MODS[rmk].id === rm0.id){ rdef = MODS[rmk]; break; } }
       if (!rdef) continue;
       var rst = cpObj(rm0.st) || {};
+      /* 这里还有第二遍 mods 重建（前面那次之后又执行了一次），同样必须先删 _ok 再校验；
+         只修第一遍会被这一遍覆盖掉，手改档仍能让 st 缺乘数并在换波时除出 NaN。 */
+      if (rst._ok !== undefined) delete rst._ok;
       ensureModSt(rst);
       if (rst._ok) delete rst._ok;
       /* reso 的系别是枚举字符串，必须保证存在，否则同系权重/保底会读到 undefined */
@@ -10607,6 +10621,11 @@ function importSaveObject(obj){
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('bad save');
   if (obj.v === undefined) obj.v = 2;
   if (obj.partial || (obj.stats && obj.core === undefined && obj.set === undefined)){
+    /* 只导战绩会直接改内存里的 S，最后才写 localStorage。写入失败（配额满/隐私模式）
+       时如果只 throw，页面上的战绩、成就已经变成“导入了一半”的状态，
+       后续任何一次自动存档还会把它写进去。先留一份内存快照，写盘失败就回滚。 */
+    var _prevSaveSnap = null;
+    try{ _prevSaveSnap = JSON.stringify(S); }catch(e){}
     var keys = ['stats','runs','runsCap','best','bestCy','bestByDiff','gradeByDiff','cycBest','monKills','bossBook','modSeen','modBest','ach','achPaid','quests',
                 'today','streak','charBest','coreEarned','daily','dailyHist'];
     var _impAchKeys = [];
@@ -10637,7 +10656,16 @@ function importSaveObject(obj){
       S.achPaid = S.achPaid || {};
       for (var _iak=0; _iak<_impAchKeys.length; _iak++) S.achPaid[_impAchKeys[_iak]] = true;
     }
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch(e){ throw e; }
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); }
+    catch(e){
+      if (_prevSaveSnap){
+        try{
+          var _prevS = JSON.parse(_prevSaveSnap);
+          if (_prevS && typeof _prevS === 'object' && !Array.isArray(_prevS)) S = _prevS;
+        }catch(_){}
+      }
+      throw e;
+    }
     loadSave(); saveNow(); renderMenu(); renderSettings();
     try{ applyHand(); applySpeedLabel(); resize(); }catch(e){}
     try{ checkAch(); renderCodex(); }catch(e){}
