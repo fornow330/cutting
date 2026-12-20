@@ -2123,7 +2123,9 @@ function waveStart(){
      否则本波刷怪会按“无异变”生成，随后才补异变，首批怪永久少速度/血量/数量加成 */
   if (!G.resuming) endModifiers();
   if (G.wdmg || G.wtaken){
-    G.hist.push({w:Math.max(1, G.wave - 1), dps:Math.round((G.wdmg || 0) / G.waveLen), t:Math.round(G.wtaken || 0),
+    /* 这里尚未执行 G.wave++，G.wave 就是刚打完的波次；以前写 G.wave-1，
+       从第 2 波起战史、DPS 走势和崩盘波追因全部少一波。 */
+    G.hist.push({w:Math.max(1, G.wave), dps:Math.round((G.wdmg || 0) / G.waveLen), t:Math.round(G.wtaken || 0),
                  k:Math.max(0, (G.kills || 0) - (G.wk0 || 0)), mods:G.lastWaveMods});
     if (G.hist.length > 24) G.hist.shift();
   }
@@ -2157,6 +2159,10 @@ function waveStart(){
   if (!G.resuming) G.player.hp = Math.min(G.player.hpMax, G.player.hp + G.player.hpMax*0.06);
   /* 第 56 波正好也是补给站波（56 % 5 === 1），提示必须放在进店 return 之前，否则永远看不到 */
   if (!G.practice && G.wave === 56) toast(EN_LANG ? 'The play area is shrinking — the edge is closing in' : '活动区开始收缩，边界逼近');
+  /* 本波异变必须在进店 return 之前抽：以前放在 shop 判断之后，第 11/16/21… 波
+     在 waveStart 阶段永远抽不到新异变，openShop 的空表兜底又因 G.mods 非空不触发。
+     非商店波的位置不变；商店波现在先抽本波异变，再开商店。 */
+  if (!G.resuming && G.wave >= 6 && !G.practice) pickModifiers();
   var skipShopThisWave = !!(G.resuming && G.shopDoneWave === G.wave);
   /* 练习场是连续测 DPS 的沙盘：每隔 5 波弹一次三格商店会打断读数和手感 */
   if (!G.practice && G.wave > 1 && G.wave % 5 === 1 && !skipShopThisWave) { openShop(); return; }
@@ -2177,7 +2183,6 @@ function waveStart(){
     S.tutorial = true; saveNow();
   }
   /* 练习场只测输出：毒圈/猎手/迷雾会改写读数，甚至把玩家打死 */
-  if (!G.resuming && G.wave >= 6 && !G.practice) pickModifiers();
   if (!G.resuming){
     /* 这一次快照早于 spawnWaveContent：mobs 里是上一波残留。
        显式打标，续局时保留新生成的普通怪再追加旧怪，不能靠 waveT===0 猜。 */
@@ -2565,7 +2570,7 @@ function resumeRun(){
     /* 结算/战斗会直接拿这些字段做乘法或画角色：坏档写进字符串会让本局星核、伤害、
        相机速度变成 NaN，轻则结算页显示 NaN，重则整局物理失效 */
     numF('r', 14); numF('regenBoost', 0); numF('dmgAdd', 0); numF('splash', 0);
-    numF('luck', 0); numF('vx', 0); numF('vy', 0); numF('smvx', 0); numF('smvy', 0);
+    numF('luck', 0); numF('vx', 0); numF('vy', 0); numF('smvx', 0); numF('smvy', 0); numF('mvx', 0); numF('mvy', 0);
     numF('cd', 0); numF('aim', -Math.PI/2); numF('shock', 0); numF('aura', 0);
     numF('invul', 0); numF('hurtFlash', 0); numF('bSpread', 0.13); numF('pierce', 0);
     numP('coreGain', 1); numP('dmgTake', 1); numP('pbs', 1250); numP('bR', 5); numP('bLife', 1.4);
@@ -2658,20 +2663,6 @@ function resumeRun(){
   G.escortT = 0; G.meteorT2 = 0;
   G.modState = {};
   refreshModFlags();   /* 读档恢复的异变也要立刻反映到预算标志 */
-  /* 续局停在商店：waveStart 不能再按“补给波开场”先刷本波内容，否则 closeShop 会刷第二遍；
-     只标记“这一波的内容留给 closeShop 补”，商品仍由下面的 cp.shop 精确恢复。 */
-  G._resumeShop = false;
-  var cpShopPre = cpObj(cp.shop);
-  if (cpShopPre && Array.isArray(cpShopPre.list) && cpShopPre.list.length){
-    for (var psp=0; psp<cpShopPre.list.length; psp++){
-      var pspIt = cpObj(cpShopPre.list[psp]);
-      if (!pspIt || typeof pspIt.id !== 'string') continue;
-      for (var psp2=0; psp2<SHOP_POOL.length; psp2++){
-        if (SHOP_POOL[psp2].id === pspIt.id){ G._resumeShop = true; break; }
-      }
-      if (G._resumeShop) break;
-    }
-  }
   /* waveStart 会按 G.player 的坐标与等级刷本波内容（首领预警、悬赏、守关等）。
      续局时 player 的完整恢复在 waveStart 之后，若不先把这三项接回来，
      这些实体就会围绕新局原点生成、敌人血量也按 Lv1 算。普通怪稍后会被 mobs 快照替换，
