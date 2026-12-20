@@ -1626,13 +1626,15 @@ function burst(x,y,col,size,count){
   var pool = G.partPool || (G.partPool = []);
   for (var i=0;i<count;i++){
     if (G.parts.length > capParts) break;
-    var ang = rnd(0,6.28), spd = rnd(40,size);
-    var life = rnd(0.2,0.55);
+    /* 粒子是纯视觉：必须走真随机，不能消耗每日挑战的固定种子。
+       粒子数还会随 fps/画质设置变化，走 Math.random 会让同一种子在不同设备跑出不同结果。 */
+    var ang = vrnd(0,6.28), spd = vrnd(40,size);
+    var life = vrnd(0.2,0.55);
     /* max 跟 life 走，粒子才是"出生满亮、逐渐淡出"；对象走池，不再每颗都新建 */
     var pt = pool.length ? pool.pop() : {};
     pt.x = x; pt.y = y;
     pt.vx = Math.cos(ang)*spd; pt.vy = Math.sin(ang)*spd;
-    pt.life = life; pt.max = life; pt.col = col; pt.r = rnd(1.5,3.5);
+    pt.life = life; pt.max = life; pt.col = col; pt.r = vrnd(1.5,3.5);
     G.parts.push(pt);
   }
 }
@@ -1642,7 +1644,7 @@ function addDmg(x,y,v,big,ent){
      否则伤害数字会叠到别人的数字上，或者写进已经下屏的飘字里直接消失 */
   var own = ent && ent._dt && ent._dt.ent === ent && ent._dt.t < 0.28 && ent._dt.life > 0;
   if (own){
-    ent._dt.acc += v; ent._dt.t = 0; ent._dt.x = ent.x + rnd(-4,4); ent._dt.y = ent.y - 10;
+    ent._dt.acc += v; ent._dt.t = 0; ent._dt.x = ent.x + vrnd(-4,4); ent._dt.y = ent.y - 10;
     ent._dt.v = Math.round(ent._dt.acc);
     return;
   }
@@ -1671,7 +1673,7 @@ function addDmg(x,y,v,big,ent){
     return;
   }
   ref = pool.pop() || {};
-  ref.x = x + rnd(-6,6); ref.y = y - 10; ref.v = Math.round(v); ref.acc = v;
+  ref.x = x + vrnd(-6,6); ref.y = y - 10; ref.v = Math.round(v); ref.acc = v;
   ref.t = 0; ref.life = big ? 0.85 : 0.7; ref.big = !!big;
   ref.ent = ent || null;
   if (ent) ent._dt = ref;
@@ -1777,6 +1779,10 @@ function addGem(x, y, v, pull){
 }
 
 function hitEnemy(e, dmg, big, noSplash){
+  /* 溅射是递归调用的：第一只怪被【上一发】打到升级弹出选卡后，外层溅射循环
+     还会继续命中后面的怪，在选卡界面背后重复升级、把 pendingPicks 覆盖掉。
+     命中入口统一挡住非 playing 状态，递归/弹幕/冲击波都走这一道。 */
+  if (!G || G.state !== 'playing') return;
   if (e.dead) return;
   if (MODF.armored) dmg *= 0.75;
   e.hp -= dmg;
@@ -3209,7 +3215,9 @@ function modOn(id){
 
 function modPickCount(wave){
   var base = wave < 10 ? 1 : (Math.floor(wave / 10) + 1);
-  return base + Math.max(0, (G.cycle || 1) - 1);
+  /* 异变同波不重复：条数超过 MODS 总数后，多出来的部分根本抽不到，
+     界面却还写着「异变 +N 条」。这里直接按实际上限封顶，显示与实况一致 */
+  return Math.min(MODS.length, base + Math.max(0, (G.cycle || 1) - 1));
 }
 
 function pickModifiers(){
@@ -3919,6 +3927,13 @@ function addExp(v){
   var p = G.player;
   /* 经验总量只用来算平均 XP/s，暂停页能判断这波是不是"刷不动了" */
   if (v > 0) G.expTotal = (G.expTotal || 0) + v;
+  /* 选卡界面已经打开时，这一帧后面溅射/冲击波打死的怪不能再走升级流程：
+     否则会连续 showUpgrade，把已经发出来的 pendingPicks 和重抽次数覆盖掉。
+     经验先记在身上，选完卡由 chooseUpgrade 的溢出结算统一续升。 */
+  if (G.state === 'levelup' && p.level < LEVEL_CAP){
+    if (v > 0) p.exp += v;
+    return;
+  }
   if (p.level >= LEVEL_CAP){
     /* 满级后晶体还在源源不断掉，留着只会被吞掉：按 0.2 折成金币，让后期仍有收益 */
     p.level = LEVEL_CAP; p.exp = 0;
@@ -6716,23 +6731,27 @@ function renderMenu(){
   for (var i=0;i<seg.length;i++){
     seg[i].classList.toggle('on', seg[i].getAttribute('data-d') === S.diff);
   }
-  var mc = document.getElementById('menCycle');
-  if (mc){
-    mc.style.fontSize = '12px';
-    mc.title = EN_LANG ? 'Per cycle: Mutations +1, enemy speed +8%, enemy HP +12%, arena shrinks 7% (max 22%)'
-                       : '每进一个周目：异变 +1 条 · 怪速 +8% · 血量 +12% · 活动区 -7%（最多 -22%）';
-    var left = Math.max(0, 50 - (S.best.wave||0));
-    if (EN_LANG){
-      mc.textContent = (S.set.cycle > 1)
-        ? ('Cycle ' + S.set.cycle + ' · Mutations +' + (S.set.cycle-1))
-        : (left + ' waves to Cycle 2');
-    } else {
-      mc.textContent = (S.set.cycle > 1)
-        ? ('第 ' + S.set.cycle + ' 周目 · 异变 +' + (S.set.cycle-1) + ' 条')
-        : ('第 1 周目 · 还差 ' + left + ' 波进第 2 周目');
+    var mc = document.getElementById('menCycle');
+    if (mc){
+      /* 异变每波不重复，条数上限就是 MODS.length；不封顶的话周目越高越会写出
+         “异变 +999 条”，实际最多只抽到 36 种，玩家会以为机制坏了 */
+      var _mutMax = (typeof MODS !== 'undefined' ? MODS.length : 36);
+      var _mutN = Math.min(_mutMax, Math.max(0, (S.set.cycle || 1) - 1));
+      mc.style.fontSize = '12px';
+      mc.title = EN_LANG ? ('Per cycle: Mutations +1 (max ' + _mutMax + ' unique per wave), enemy speed +8%, enemy HP +12%, arena shrinks 7% (max 22%)')
+                         : ('每进一个周目：异变 +1 条（单波最多 ' + _mutMax + ' 种）· 怪速 +8% · 血量 +12% · 活动区 -7%（最多 -22%）');
+      var left = Math.max(0, 50 - (S.best.wave||0));
+      if (EN_LANG){
+        mc.textContent = (S.set.cycle > 1)
+          ? ('Cycle ' + S.set.cycle + ' · Mutations +' + _mutN)
+          : (left + ' waves to Cycle 2');
+      } else {
+        mc.textContent = (S.set.cycle > 1)
+          ? ('第 ' + S.set.cycle + ' 周目 · 异变 +' + _mutN + ' 条')
+          : ('第 1 周目 · 还差 ' + left + ' 波进第 2 周目');
+      }
+      mc.style.cursor = 'help';
     }
-    mc.style.cursor = 'help';
-  }
   var dd = DIFF[S.diff] || DIFF.normal;
   var rsv = document.getElementById('btnContinueRun');
   if (rsv){
@@ -8493,6 +8512,9 @@ function rerollPicks(){  if (G.state !== 'levelup' || G.rerolls <= 0) return;
   var picks = buildPicks(names);
   if (!picks.length) return;
   G.rerolls--;
+  /* 重抽后的三张卡必须同步写回 pendingPicks：原来只 render 了新卡，
+     saveCheckpoint 仍存旧的一组；刷新页面会回到重抽前的卡，重抽次数却已经扣掉。 */
+  pendingPicks = picks;
   sfx('coin');
   renderPicks(picks);
   /* 重抽次数是有限资源：刷新页面不能把次数回滚。 */
