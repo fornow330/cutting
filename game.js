@@ -2303,6 +2303,9 @@ function saveCheckpoint(persist, force){
       /* 一次性资源/累计价格必须入档，否则读档被刷新：saveUsed 护盾、shopBuys 单局涨价、comboCores 连杀星核、comboBest 最高连杀。 */
       saveUsed: !!G.saveUsed, shopBuys: G.shopBuys || 0, shopRolls: G.shopRolls || 0,
       comboCores: G.comboCores || 0, comboBest: G.comboBest || 0, waveHeal: G.waveHeal || 0,
+      /* 连杀计时是战斗状态：只存 comboK 不存 comboT，续局后计时器为 0，
+         连杀加成会一直挂着，直到下一次击杀才重新开始倒计时 */
+      comboT: G.comboT || 0,
       /* 本波统计与无伤支线进度：不存 wtaken，刷新一下就能把已经挨过的伤害洗成 0，
          “本波不受伤”支线直接白拿；wdmg/wk0 同理会让本波 DPS 与击杀数断层 */
       wdmg: G.wdmg || 0, wtaken: G.wtaken || 0, wk0: G.wk0 || 0,
@@ -2548,6 +2551,9 @@ function resumeRun(){
   G.canRevive = cpBool(cp.canRevive,true);
   G.bossKills = cpNum(cp.bossKills, 0, 0, 1e6);
   G.comboK = cpNum(cp.comboK, 0, 0, 1e6);
+  G.comboT = cpNum(cp.comboT, 0, 0, 10);
+  /* 旧档只存了 comboK、没有 comboT：计时器已归零，不能把连杀加成留到续局后 */
+  if (!(G.comboT > 0)) G.comboK = 0;
   G.quest = null;
   var cq = cpObj(cp.quest);
   if (cq && typeof cq.wave0 !== 'undefined'){
@@ -4894,8 +4900,11 @@ function update(dt){
     }
     if (pd < 30){
       if (pk.type === 'med'){
-        p.hp = Math.min(p.hpMax, p.hp + p.hpMax*0.25);
-        addDmg(p.x, p.y-30, p.hpMax*0.25, true);
+        /* 医疗包拾取时只按实际缺口回血，飘字也必须是真实回复量：
+           原来固定显示 +25% 上限，满血边缘拾取只回 1 点却飘出 +250，读数明显骗人 */
+        var _medHeal = Math.max(0, Math.min(p.hpMax - p.hp, p.hpMax*0.25));
+        p.hp = Math.min(p.hpMax, p.hp + _medHeal);
+        if (_medHeal > 0) addDmg(p.x, p.y-30, _medHeal, true);
       } else if (pk.type === 'magnet'){
         for (j=0;j<G.gems.length;j++) G.gems[j].pull = true;
         var mt2 = PNow();
@@ -8770,6 +8779,24 @@ function settleRun(){
   }
   if (G.settled) return G.lastCore || 0;
   G.settled = true;
+  /* 战史只在下一波 waveStart 时补记上一波，玩家死在当前波时这一波永远不会入 hist：
+     结算页的每波 DPS、平均 DPS 和“哪波开始崩盘”都会漏掉真正致命的最后一波。
+     这里在结算前按本波已进行的实际秒数补一条；复活时会随 settleSnap 一起撤回。 */
+  if (G.waveT > 0.5 && (G.wdmg || G.wtaken || ((G.kills || 0) - (G.wk0 || 0)) > 0)){
+    var _lastH = (G.hist && G.hist.length) ? G.hist[G.hist.length - 1] : null;
+    if (!_lastH || _lastH.w !== G.wave){
+      var _hMods = (G.mods || []).map(function(m){ return m.name; });
+      G.hist = G.hist || [];
+      G.hist.push({
+        w: Math.max(1, Math.floor(G.wave || 1)),
+        dps: Math.round((G.wdmg || 0) / Math.max(1, Math.min(G.waveLen || CFG.waveLen, G.waveT))),
+        t: Math.round(G.wtaken || 0),
+        k: Math.max(0, (G.kills || 0) - (G.wk0 || 0)),
+        mods: _hMods
+      });
+      if (G.hist.length > 24) G.hist.shift();
+    }
+  }
   var p = G.player;
   var coreMul = (G.diff.reward || 1) * (p.coreGain || 1);
   var coreParts = {
@@ -8963,6 +8990,9 @@ function gameOver(){
       bestByDiff:S.bestByDiff, gradeByDiff:S.gradeByDiff, cycBest:S.cycBest, charBest:S.charBest,
       modBest:S.modBest, bossBook:S.bossBook, monKills:S.monKills, today:S.today, quests:S.quests,
       runsCap:S.runsCap, checkpoint:S.checkpoint, setCycle:(S.set && S.set.cycle), hellClear:(S.set && S.set.hellClear),
+      /* settleRun 会把“死亡当波”补进 hist 用于结算图；复活继续打时这一条要撤回，
+         否则同一波会留下一条按死亡时刻截断的假战史 */
+      hist:G.hist,
       /* 这三项是结算里一起写的，漏了就变成"死了先记一笔评级/纪录，复活后还留着" */
       gradeBest:((S.set && S.set.gradeBest) || null), bestCy:(S.bestCy || 1), daily:S.daily, streak:S.streak,
       dailyHist:S.dailyHist
@@ -9824,6 +9854,8 @@ function reviveRun(){
       S.today = sn0.today; S.quests = sn0.quests; S.runsCap = sn0.runsCap; S.checkpoint = sn0.checkpoint;
       S.bestCy = sn0.bestCy || 1; S.daily = sn0.daily; S.streak = sn0.streak;
       if (sn0.dailyHist) S.dailyHist = sn0.dailyHist;
+      /* 撤回结算时补写的“死亡当波”战史，继续打完后由下一次结算重新按完整时长记录 */
+      if (Array.isArray(sn0.hist)) G.hist = sn0.hist;
       if (S.set){
         var _sc0 = Number(sn0.setCycle);
         S.set.cycle = (isFinite(_sc0) && _sc0 >= 1) ? Math.min(1000, Math.floor(_sc0)) : 1;
