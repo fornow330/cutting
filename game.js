@@ -1289,7 +1289,9 @@ function dist2(ax,ay,bx,by){ var dx=ax-bx, dy=ay-by; return dx*dx + dy*dy; }
 var _fmtCache = Object.create(null), _fmtN = 0, _fmtQ = [];
 function fmt(n){
   n = Math.round(n);
-  if (!isFinite(n)) return '0';
+  /* 溢出成 Infinity 时原来一律显示 0：周目很高时基地强化价格会变成“0 星核”，
+     点下去却提示星核不足，前后矛盾。这里把非有限值显示成明确符号，NaN 仍按 0 处理。 */
+  if (!isFinite(n)) return n === Infinity ? '∞' : (n === -Infinity ? '-∞' : '0');
   var _raw = n;
   var hit = _fmtCache[_raw];
   if (hit !== undefined) return hit;
@@ -6676,7 +6678,11 @@ function metaCap(m){ return m.max + (metaCycle() - 1) * 2; }
 
 function metaCost(m, lv){
   var cyc = metaCycle();
-  return Math.round(m.cost * Math.pow(1.7, lv) * Math.pow(1.7, cyc - 1));
+  var raw = m.cost * Math.pow(1.7, lv) * Math.pow(1.7, cyc - 1);
+  /* 周目/等级叠到极高时 1.7^n 会溢出成 Infinity：按钮价格会显示异常，
+     购买判定也永远为假。星核本体上限是 1e15，这里同步收口，保证价格始终可显示、可比较。 */
+  if (!isFinite(raw)) return 1e15;
+  return Math.min(1e15, Math.max(1, Math.round(raw)));
 }
 
 function renderMenu(){
@@ -10986,12 +10992,14 @@ renderSettings(); renderMenu(); sfx('ui');
     return;
   }
   if (t.getAttribute && t.getAttribute('data-save-imp')){
-    var inp = window.prompt(EN_LANG ? 'Paste save text (overwrites current progress)' : '粘贴存档文本（会覆盖当前进度）');
+    var inp = window.prompt(EN_LANG
+      ? 'Paste save text (full save overwrites progress; stats text only imports records)'
+      : '粘贴存档文本（完整存档会覆盖当前进度；战绩文本只导入战绩，本机战绩按文件覆盖）');
     if (!inp) return;
     unpackSaveText(inp).then(function(obj){
       var res = importSaveObject(obj);
       toast(res === 'partial'
-        ? (EN_LANG ? 'Stats merged into local save' : '战绩已合并进本机存档')
+        ? (EN_LANG ? 'Stats imported · local records replaced by the file' : '战绩已导入 · 本机战绩按文件覆盖')
         : (EN_LANG ? 'Save imported · missing fields restored' : '存档已导入 · 缺失字段已补默认'));
     }).catch(function(){ toast(EN_LANG ? 'Bad or outdated save text' : '存档格式不对或版本过旧'); });
     return;
@@ -11010,18 +11018,25 @@ renderSettings(); renderMenu(); sfx('ui');
         toast(EN_LANG ? 'Save file too large (over 8 MB)' : '存档文件过大（超过 8MB）');
         cleanFile(); return;
       }
-      if (!window.confirm(EN_LANG
-        ? ('Import save file "' + f.name + '"? Current progress will be overwritten.')
-        : ('导入存档文件「' + f.name + '」？会覆盖当前进度。'))){ cleanFile(); return; }
       var rd = new FileReader();
       rd.onload = function(){
         unpackSaveText(String(rd.result || '')).then(function(obj){
+          /* 先解包再确认：只导战绩的文件不会动基地等级/角色/皮肤，
+             原来一律提示“会覆盖当前进度”，玩家会以为连局外成长一起清掉。 */
+          var _partFile = !!(obj && (obj.partial || (obj.stats && obj.core === undefined && obj.set === undefined)));
+          if (!window.confirm(_partFile
+            ? (EN_LANG ? ('Import stats file "' + f.name + '"? Local records will be replaced by the file; base upgrades, survivors and skins stay. Achievements are merged.')
+                        : ('导入战绩文件「' + f.name + '」？本机战绩记录会按文件覆盖，基地强化、角色和皮肤保持不变，成就合并。'))
+            : (EN_LANG ? ('Import save file "' + f.name + '"? Current progress will be overwritten.')
+                        : ('导入存档文件「' + f.name + '」？会覆盖当前进度。')))){
+            cleanFile(); return;
+          }
           var res = importSaveObject(obj);
           toast(res === 'partial'
-            ? (EN_LANG ? 'Stats file merged' : '战绩文件已合并')
+            ? (EN_LANG ? 'Stats file imported · local records replaced' : '战绩文件已导入 · 本机战绩按文件覆盖')
             : (EN_LANG ? 'Save file imported' : '存档文件已导入'));
-        }).catch(function(){ toast(EN_LANG ? 'Bad or outdated save file' : '存档文件格式不对或版本过旧'); });
-        cleanFile();
+          cleanFile();
+        }).catch(function(){ toast(EN_LANG ? 'Bad or outdated save file' : '存档文件格式不对或版本过旧'); cleanFile(); });
       };
       rd.onerror = function(){ toast(EN_LANG ? 'Could not read the file' : '无法读取文件'); cleanFile(); };
       rd.readAsText(f, 'utf-8');
