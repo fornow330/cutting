@@ -3997,17 +3997,20 @@ function rerollShop(){
   if (coinNow() < c){ toast(EN_LANG ? 'Not enough Gold' : '金币不足'); return; }
   G.coins -= c;
   G.shopRolls = (G.shopRolls || 0) + 1;
+  /* 同一家店里刷新出新货架：上一轮「锁定后买入」记下的售罄标记只对旧货架有效，
+     不在这里清掉，随机到同 id 的新商品会被误标成 sold，锁也删了，玩家再也买不到 */
+  G.shopSoldLk = {};
   rollShop(true);   /* 刷新保留玩家锁定的商品 */
   try{ saveCheckpoint(); }catch(e){}   /* 刷新花的钱与新的商品一起入档 */
   sfx('ui');
-  var lkN0 = Object.keys(S.shopLock || {}).length;
-  if (lkN0){
-    var nm4 = [];
-    for (var si4=0; si4<shopItems.length; si4++){
-      var it4 = shopItems[si4];
-      if (S.shopLock && S.shopLock[it4.def.id]) nm4.push(it4.def.name);
-    }
-    /* 说的是"本店保留了几件"，用总锁定数会在锁了 6 件而本店只有 3 件时谎报 */
+  var nm4 = [];
+  for (var si4=0; si4<shopItems.length; si4++){
+    var it4 = shopItems[si4];
+    if (S.shopLock && S.shopLock[it4.def.id]) nm4.push(it4.def.name);
+  }
+  /* 锁定的东西没被这轮货架抽到就不要弹「保留锁定：」空列表，
+     说的是"本店保留了几件"，不是"你一共锁了几件" */
+  if (nm4.length){
     toast(EN_LANG ? (nm4.length + ' locked kept: ' + nm4.slice(0,2).join('/') + (nm4.length > 2 ? '+' : ''))
                   : ('保留锁定：' + nm4.slice(0,2).join('/') + (nm4.length > 2 ? ' 等 ' + nm4.length + ' 件' : '')));
   }
@@ -8621,7 +8624,13 @@ function rerollPicks(){  if (G.state !== 'levelup' || G.rerolls <= 0) return;
   var names = [];
   for (var i=0;i<pendingPicks.length;i++) names.push(pendingPicks[i].def.name);
   var picks = buildPicks(names);
-  if (!picks.length) return;
+  /* 和 showUpgrade 同口径：常用强化被玩家全锁住时不能把重抽直接吞掉，
+     否则按重抽没反应；忽略锁定再抽一遍，真正全满才停 */
+  if (!picks.length && S.set.lockUpg) picks = buildPicks(names, true);
+  if (!picks.length){
+    toast(EN_LANG ? 'No upgrades left to reroll' : '没有可重抽的强化');
+    return;
+  }
   G.rerolls--;
   /* 重抽后的三张卡必须同步写回 pendingPicks：原来只 render 了新卡，
      saveCheckpoint 仍存旧的一组；刷新页面会回到重抽前的卡，重抽次数却已经扣掉。 */
