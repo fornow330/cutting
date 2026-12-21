@@ -10656,6 +10656,7 @@ function exportSaveObj(statOnly){
            monKills: S.monKills, bossBook: S.bossBook, modSeen: S.modSeen, modBest: S.modBest,
            ach: S.ach, achPaid: S.achPaid, quests: S.quests,
            today: S.today, streak: S.streak, charBest: S.charBest, coreEarned: S.coreEarned,
+           pickStats: S.pickStats, gradeBest: (S.set && S.set.gradeBest) || 'C',
            daily: S.daily, dailyHist: S.dailyHist, partial: 1 };
 }
 function downloadSaveText(txt, statOnly){
@@ -10682,7 +10683,7 @@ function importSaveObject(obj){
     var _prevSaveSnap = null;
     try{ _prevSaveSnap = JSON.stringify(S); }catch(e){}
     var keys = ['stats','runs','runsCap','best','bestCy','bestByDiff','gradeByDiff','cycBest','monKills','bossBook','modSeen','modBest','ach','achPaid','quests',
-                'today','streak','charBest','coreEarned','daily','dailyHist'];
+                'today','streak','charBest','coreEarned','pickStats','gradeBest','daily','dailyHist'];
     var _impAchKeys = [];
     for (var ki2=0; ki2<keys.length; ki2++){
       var kk2 = keys[ki2], vv2 = obj[kk2];
@@ -10701,6 +10702,11 @@ function importSaveObject(obj){
       if (kk2 === 'achPaid' && vv2 && typeof vv2 === 'object' && !Array.isArray(vv2)){
         S.achPaid = S.achPaid || {};
         for (var ap2 in vv2){ if (vv2[ap2] === true || vv2[ap2] === 1) S.achPaid[ap2] = true; }
+        continue;
+      }
+      /* gradeBest 存在 S.set 里，不能走通用 S[kk2]，否则会写到不存在的 S.gradeBest */
+      if (kk2 === 'gradeBest'){
+        if (S.set && ['C','B','A','S'].indexOf(vv2) >= 0) S.set.gradeBest = vv2;
         continue;
       }
       S[kk2] = vv2;
@@ -10746,6 +10752,10 @@ function applyAchievementMerge(achObj){
   if (!window.confirm(EN_LANG
     ? ('Merge ' + _acN + ' achievements? Best-wave/run records in the text are ignored.')
     : ('将合并 ' + _acN + ' 个成就，文本里的最佳波次/战绩不会导入，本机纪录保持不变。确定？'))) return;
+  /* 写盘失败（配额满/隐私模式）时，上面已经写进内存的成就不能留在 S 里，
+     否则下一次自动存档会把“没写成功的合并”带进本地。先留快照。 */
+  var _prevAchMergeSnap = null;
+  try{ _prevAchMergeSnap = JSON.stringify(S); }catch(e){}
   if (achObj.ach && typeof achObj.ach === 'object'){
     S.ach = S.ach || {};
     for (var _aak2 in achObj.ach){
@@ -10762,7 +10772,11 @@ function applyAchievementMerge(achObj){
     }
   }
   var _coreBefore = S.core || 0;
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch(e){ throw e; }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); }
+  catch(e){
+    if (_prevAchMergeSnap){ try{ S = JSON.parse(_prevAchMergeSnap); }catch(_e2){} }
+    throw e;
+  }
   loadSave(); saveNow(); renderMenu(); renderSettings();
   try{ checkAch(); renderCodex(); }catch(e){}
   var _coreGain = (S.core || 0) - _coreBefore;
