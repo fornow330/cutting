@@ -776,7 +776,7 @@ function loadSave(){
   }
   if (!S.daily || typeof S.daily !== 'object' || Array.isArray(S.daily)) S.daily = {date:'', best:0, kills:0, ran:false, corePaid:false};
   S.daily.date = (typeof S.daily.date === 'string') ? S.daily.date : '';
-  S.daily.best = (typeof S.daily.best === 'number' && isFinite(S.daily.best) && S.daily.best >= 0) ? Math.min(2000, S.daily.best) : 0;
+  S.daily.best = (typeof S.daily.best === 'number' && isFinite(S.daily.best) && S.daily.best >= 0) ? Math.min(2000, Math.floor(S.daily.best)) : 0;
   /* 每日击杀上限：旧档没有 kills 时按 0 处理；手改档写成字符串会让增量变 NaN */
   S.daily.kills = (typeof S.daily.kills === 'number' && isFinite(S.daily.kills) && S.daily.kills >= 0) ? Math.min(1e9, Math.floor(S.daily.kills)) : 0;
   S.daily.ran = (S.daily.ran === true || S.daily.ran === 1);
@@ -786,7 +786,7 @@ function loadSave(){
   if (S.today && typeof S.today === 'object' && !Array.isArray(S.today)){
     S.today.d = (typeof S.today.d === 'string') ? S.today.d : '';
     for (var _tdk in {wave:0, kills:0, runs:0}){
-      S.today[_tdk] = (typeof S.today[_tdk] === 'number' && isFinite(S.today[_tdk]) && S.today[_tdk] >= 0) ? S.today[_tdk] : 0;
+      S.today[_tdk] = (typeof S.today[_tdk] === 'number' && isFinite(S.today[_tdk]) && S.today[_tdk] >= 0) ? Math.floor(S.today[_tdk]) : 0;
     }
     /* 今日战报只来自真实局，但导入档可以随便写；超过游戏上限会让菜单显示“今日第 999999 波” */
     S.today.wave = Math.min(2000, S.today.wave);
@@ -912,23 +912,23 @@ function loadSave(){
     S.best[bk] = (typeof S.best[bk] === 'number' && isFinite(S.best[bk]) && S.best[bk] >= 0) ? S.best[bk] : 0;
   });
   /* 这些“纪录”会被主菜单/里程碑直接展示：导入档写 999999999 会让下一里程碑差十亿波 */
-  S.best.wave = Math.min(2000, S.best.wave);
+  S.best.wave = Math.floor(Math.min(2000, S.best.wave));
   S.best.time = Math.min(1e7, S.best.time);
-  S.best.kills = Math.min(1e9, S.best.kills);
+  S.best.kills = Math.floor(Math.min(1e9, S.best.kills));
   S.best.dps = Math.min(1e12, S.best.dps);
   /* 同一类脏档：分难度纪录/周目纪录/角色最佳/异变最佳都可能是只导战绩带进来的空对象或字符串 */
   if (!S.bestByDiff || typeof S.bestByDiff !== 'object' || Array.isArray(S.bestByDiff)) S.bestByDiff = {};
   for (var _bdk in S.bestByDiff){
     var _bdo = S.bestByDiff[_bdk];
     if (!_bdo || typeof _bdo !== 'object'){ S.bestByDiff[_bdk] = {wave:0, kills:0}; continue; }
-    _bdo.wave = (typeof _bdo.wave === 'number' && isFinite(_bdo.wave) && _bdo.wave >= 0) ? Math.min(2000, _bdo.wave) : 0;
-    _bdo.kills = (typeof _bdo.kills === 'number' && isFinite(_bdo.kills) && _bdo.kills >= 0) ? Math.min(1e9, _bdo.kills) : 0;
+    _bdo.wave = (typeof _bdo.wave === 'number' && isFinite(_bdo.wave) && _bdo.wave >= 0) ? Math.floor(Math.min(2000, _bdo.wave)) : 0;
+    _bdo.kills = (typeof _bdo.kills === 'number' && isFinite(_bdo.kills) && _bdo.kills >= 0) ? Math.floor(Math.min(1e9, _bdo.kills)) : 0;
   }
   ['cycBest','charBest','modBest'].forEach(function(mapk){
     if (!S[mapk] || typeof S[mapk] !== 'object' || Array.isArray(S[mapk])) S[mapk] = {};
     for (var _mk in S[mapk]){
       var _mv = S[mapk][_mk];
-      S[mapk][_mk] = (typeof _mv === 'number' && isFinite(_mv) && _mv >= 0) ? Math.min(2000, _mv) : 0;
+      S[mapk][_mk] = (typeof _mv === 'number' && isFinite(_mv) && _mv >= 0) ? Math.floor(Math.min(2000, _mv)) : 0;
     }
   });
   /* 首领档案/怪物击杀同样会被只导战绩覆盖：bb.kills += 1 遇到字符串立刻变 NaN */
@@ -988,6 +988,8 @@ function loadSave(){
   var _nf = function(o, key, dflt){ if (typeof o[key] !== 'number' || !isFinite(o[key])) o[key] = dflt; };
   _nf(S.set, 'cycle', 1); _nf(S.set, 'speed', 1); _nf(S.set, 'volHit', 0.8);
   if (S.set.cycle < 1) S.set.cycle = 1;
+  /* 周目必须是 1..1000 的整数：手改/导入档写 1.5 会让菜单、战绩页和敌人倍率都出现半周目 */
+  S.set.cycle = Math.floor(Math.min(1000, S.set.cycle));
   /* 第 50 波结算时 set.cycle 会先加到下一周目，但 bestCy 只按本局的 G.cycle 算，
      结算页“已解锁第 2 周目”而战绩页“最高周目”还停在 1。读档时也把旧档补齐。 */
   /* bestCy 同样可能是导入档里的字符串：不落成数字，Math.max 比较时会被隐式转换，
@@ -1019,12 +1021,14 @@ function loadSave(){
   if (!Array.isArray(S.runs)) S.runs = [];
   S.runs = S.runs.filter(function(r){ return r && typeof r === 'object'; });
   var _capA = (typeof S.runsCap === 'number' && isFinite(S.runsCap)) ? S.runsCap : 30;
-  _capA = Math.max(5, Math.min(60, _capA));
+  _capA = Math.floor(Math.max(5, Math.min(60, _capA)));
   S.runsCap = _capA;
   for (var _ri = 0; _ri < S.runs.length; _ri++){
     var _r = S.runs[_ri];
     ['w','k','lv','t','cy','core','ce'].forEach(function(kk){
-      if (typeof _r[kk] !== 'number' || !isFinite(_r[kk])) _r[kk] = 0;
+      /* 战绩页直接展示这些字段：导入档写 1.5 会显示“第 1.5 波/1.5 级”，负数时长也会原样打印 */
+      var _rn = typeof _r[kk] === 'number' && isFinite(_r[kk]) && _r[kk] >= 0 ? _r[kk] : 0;
+      _r[kk] = Math.floor(_rn);
     });
     /* 白名单只列了三档：困难/噩梦的局一刷新就被改判成普通，分难度中位线与对比全错位 */
     if (!(_r.dk && DIFF[_r.dk])) _r.dk = 'normal';
@@ -2619,9 +2623,11 @@ function resumeRun(){
     pp.level = Math.floor(Math.max(1, Math.min(LEVEL_CAP, Number(pp.level) || 1)));
     /* 缺失/坏掉的 expNext 以前一律回落 8：v168 新局首级阈值已改成 14，
        继续旧续局仍会在第 3 杀就弹选卡。首级统一按 14 走，其它等级按当前成长曲线补算 */
-    if (!(pp.expNext > 0) || (pp.level === 1 && pp.expNext < 14)){
+    if (!(pp.expNext > 0)){
       pp.expNext = pp.level === 1 ? 14 : Math.min(1e12, Math.round(8 * Math.pow(1.19, pp.level - 1)));
     }
+    /* 老续局点里 2 级阈值可能只有 10：低于首级 14 会倒挂，续局后升级反而变快 */
+    if (pp.expNext < 14) pp.expNext = 14;
     if (!(pp.hpMax > 0)) pp.hpMax = 100;
     if (!(pp.rate > 0)) pp.rate = 1.6;
     if (!(pp.dmg > 0)) pp.dmg = 12;
@@ -4079,7 +4085,11 @@ function addExp(v){
     if (++guard > 120){ p.exp = 0; break; }
     p.exp -= p.expNext;
     p.level++;
-    p.expNext = Math.min(1e12, Math.round(8 * Math.pow(1.19, p.level-1)));
+    /* 经验阈值不能倒挂：首级特意调到 14 后，2 级按旧公式只有 10，
+       二级反而比一级更快，升级节奏忽快忽慢。后续曲线低于当前阈值时保持当前值。 */
+    var _nextExp = Math.round(8 * Math.pow(1.19, p.level-1));
+    if (_nextExp < p.expNext) _nextExp = p.expNext;
+    p.expNext = Math.min(1e12, _nextExp);
     /* 练习场不计战绩：原来这里照样写最高等级，练到 15 级再去打一局就能白拿「进化完成」成就 */
     /* 每日挑战是独立榜，写进主线最高等级会白拿「进化完成」成就 */
     if (!G.practice && !G.daily && p.level > S.stats.maxLevel) S.stats.maxLevel = p.level;
@@ -8806,6 +8816,7 @@ function settleRun(){
                   c:(G.deathCause || '—'), core:core, ts:Date.now()});
   var _cap3 = S.runsCap;
   if (typeof _cap3 !== 'number' || !isFinite(_cap3) || _cap3 < 5 || _cap3 > 60) _cap3 = 30;
+  _cap3 = Math.floor(_cap3);
   S.runsCap = _cap3;
   if (S.runs.length > _cap3) S.runs.length = _cap3;
   /* 每日挑战是同一起点的独立榜：不准写主线的最佳波次/分难度纪录/战绩列表，
@@ -9941,12 +9952,19 @@ function streakTick(){
   /* 手改/旧档把 days 写成字符串时，+1 会变成 "31" 这种拼接值 */
   if (typeof st.days !== 'number' || !isFinite(st.days) || st.days < 0) st.days = 0;
   if (typeof st.total !== 'number' || !isFinite(st.total) || st.total < 0) st.total = 0;
+  st.days = Math.floor(st.days); st.total = Math.floor(st.total);
+  /* 100 年已经远超正常签到跨度：没有上限时 days 会一直加到 36501，
+     菜单显示的“连续 N 天”会越过后面的夹紧值，导出后也不一致 */
+  if (st.days > 36500) st.days = 36500;
+  if (st.total > 36500) st.total = 36500;
   if (typeof st.last !== 'string') st.last = '';
   if (st.last !== tk){
     var y = new Date(); y.setDate(y.getDate() - 1);
     var yk = y.getFullYear() + '-' + ('0'+(y.getMonth()+1)).slice(-2) + '-' + ('0'+y.getDate()).slice(-2);
     st.days = (st.last === yk) ? (st.days || 0) + 1 : 1;
     st.total = (st.total || 0) + 1;
+    if (st.days > 36500) st.days = 36500;
+    if (st.total > 36500) st.total = 36500;
     st.last = tk;
     S.streak = st;
     try{ saveNow(); }catch(e){}
