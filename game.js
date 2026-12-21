@@ -692,7 +692,14 @@ function loadSave(){
       S.set[bk4] = bo;
     } else {
       if (!bo || typeof bo !== 'object' || Array.isArray(bo)) bo = {};
-      for (var bks in bo){ if (!_shopIds[bks] || (bo[bks] !== true && bo[bks] !== 1)) delete bo[bks]; }
+      /* 商店锁定只保留前 3 个：v77 的全锁曾把同名锁定攒到 5 个，
+         而 rollShop 只认排在前 3 的，旧档里多出来的锁定既不生效也没入口提示。
+         导入的外部存档同样可能带一堆合法 id，这里一并裁到 3 个。 */
+      var _shopLockN = 0;
+      for (var bks in bo){
+        if (!_shopIds[bks] || (bo[bks] !== true && bo[bks] !== 1)){ delete bo[bks]; continue; }
+        if (++_shopLockN > 3) delete bo[bks];
+      }
       S.shopLock = bo;
     }
   });
@@ -2409,6 +2416,9 @@ function saveCheckpoint(persist, force){
         if (m.st && typeof m.st === 'object'){
           for (var msk in m.st){
             if (msk === '_ok') continue;
+            /* reso 的 school 是枚举字符串（blast/ball/field），只存数值会把同系共鸣的
+               指定系别丢掉，续局后 reset 成默认 ball，强化权重和保底都跟着跑偏。 */
+            if (msk === 'school' && typeof m.st[msk] === 'string') { mst[msk] = m.st[msk]; continue; }
             if (typeof m.st[msk] === 'number' && isFinite(m.st[msk])) mst[msk] = m.st[msk];
           }
         }
@@ -2454,11 +2464,17 @@ function resumeRun(){
     /* 续局点里的锁也按 true/1 认：手改档写进 "false" 会变成字符串真值，
        续局后白白锁住一件商品，还会把它挤进锁定位 */
     /* 同时只认补给站真实商品 id：坏档/导入档塞进来的垃圾 key 以前会占满
-       “最多锁 3 件”的名额，玩家进店后一件也锁不上。 */
+       “最多锁 3 件”的名额，玩家进店后一件也锁不上。
+       旧版全锁留下的第 4、5 个锁定实际不生效，这里也只接前 3 个。 */
+    var _keepLockN = 0;
     for (var _lk in _cpLocks){
       if (_cpLocks[_lk] !== true && _cpLocks[_lk] !== 1) continue;
       for (var _lks=0; _lks<SHOP_POOL.length; _lks++){
-        if (SHOP_POOL[_lks].id === _lk){ keepLocks[_lk] = true; break; }
+        if (SHOP_POOL[_lks].id === _lk){
+          if (_keepLockN >= 3) break;
+          keepLocks[_lk] = true; _keepLockN++;
+          break;
+        }
       }
     }
   } else {
