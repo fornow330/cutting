@@ -8824,9 +8824,18 @@ function settleRun(){
   try { sessionStorage.removeItem('gz_live'); } catch(e){}
   if (!G.daily && G.wave >= 50){
     /* 与 loadSave 的 max 1000 对齐：1000 周目再 +1 会被下次启动悄悄夹回 1000，
-       玩家会以为“打完 50 波却没进下一周目” */
-    S.set.cycle = Math.min(1000, (S.set.cycle || 1) + 1);
-    G.cycleUp = S.set.cycle;
+       玩家会以为“打完 50 波却没进下一周目”。
+       已经到 1000 时不能再把 cycleUp 设成 1000，否则结算页会误报“已解锁第 1000 周目”。 */
+    var _cycNow = (typeof S.set.cycle === 'number' && isFinite(S.set.cycle)) ? Math.floor(S.set.cycle) : 1;
+    if (_cycNow < 1) _cycNow = 1;
+    var _cycNext = Math.min(1000, _cycNow + 1);
+    if (_cycNext > _cycNow){
+      S.set.cycle = _cycNext;
+      G.cycleUp = _cycNext;
+    } else {
+      S.set.cycle = _cycNow;
+      G.cycleUp = 0;
+    }
   }
   if (G.daily){
     if (!S.daily || S.daily.date !== G.dailyKey) S.daily = {date:G.dailyKey, best:0, corePaid:false, ran:true, kills:G.kills || 0};
