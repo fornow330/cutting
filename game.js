@@ -2313,6 +2313,10 @@ function saveCheckpoint(persist, force){
       /* 本波一次性内容标记：不带档，续局会把悬赏/首领/支线重新发一遍 */
       /* 悬赏实体不入档：刷新生效时把波次标记归零，让续局在 waveExtras 重新刷一只。
          直接存当前波会让“本波已刷过”把新局里的悬赏整条跳过。 */
+      /* 悬赏本体也要入档：只把 bountyWave 置 0 再刷新，会让 waveStart 重新掷一只满血悬赏，
+         存档里的那只直接消失，等于刷新一次就能重抽悬赏。 */
+      bounty: (G.bountyRef && !G.bountyRef.dead && (G.enemies || []).indexOf(G.bountyRef) >= 0)
+        ? saveEnemySnapshot(G.bountyRef) : null,
       bountyWave: (G.bountyRef && !G.bountyRef.dead) ? 0 : (G.bountyWave || 0),
       bountyPending: G.bountyPending || 0, gatePending: G.gatePending || 0, bossWaveDone: G.bossWaveDone || 0, questWave: G.questWave || 0,
       /* 一次性资源/累计价格必须入档，否则读档被刷新：saveUsed 护盾、shopBuys 单局涨价、comboCores 连杀星核、comboBest 最高连杀。 */
@@ -2771,6 +2775,33 @@ function resumeRun(){
   }
   G.resuming = true;
   waveStart();
+  /* 悬赏续局：waveStart 在快照里 bountyWave 为 0 时会重掷一只新的，先把新掷的清掉，
+     再按存档原坐标/血量接回旧悬赏；否则刷新就是免费重抽悬赏。 */
+  var cpbounty = cpObj(cp.bounty);
+  if (cpbounty && typeof cpbounty.type === 'string' && EDEF[cpbounty.type]){
+    G.enemies = G.enemies.filter(function(e){ return !(e && e.bounty); });
+    G.bountyRef = null;
+    cpbounty.dead = false; cpbounty.training = false;
+    cpbounty.boss = false; cpbounty.mini = false; cpbounty.gate = false;
+    cpbounty.bounty = true; cpbounty.elite = true; cpbounty.shoot = false; cpbounty.shootT = 0;
+    cpbounty.x = cpNum(cpbounty.x, G.player.x, -1e5, 1e5);
+    cpbounty.y = cpNum(cpbounty.y, G.player.y, -1e5, 1e5);
+    cpbounty.r = cpNum(cpbounty.r, 18, 2, 400);
+    cpbounty.hp = cpNum(cpbounty.hp, 1, 1, 1e12);
+    cpbounty.hpMax = cpNum(cpbounty.hpMax, cpbounty.hp, 1, 1e12);
+    if (cpbounty.hp > cpbounty.hpMax) cpbounty.hp = cpbounty.hpMax;
+    cpbounty.spd = cpNum(cpbounty.spd, 40, 0, 1e4);
+    cpbounty.dmg = cpNum(cpbounty.dmg, 1, 0, 1e6);
+    cpbounty.xp = cpNum(cpbounty.xp, 8, 0, 1e6);
+    cpbounty.timer = cpNum(cpbounty.timer, 0, 0, 1e6);
+    cpbounty.tcd = cpNum(cpbounty.tcd, 0, 0, 1e6);
+    cpbounty.hurt = cpNum(cpbounty.hurt, 0, 0, 1e6);
+    cpbounty.rot = cpNum(cpbounty.rot, 0, -1e6, 1e6);
+    G.enemies.push(cpbounty);
+    G.bountyRef = cpbounty;
+    G.bountyWave = G.wave;   /* 已有一只悬赏在场，本波不能再生成第二只 */
+    G.bountyPending = 0;
+  }
   /* 首领战续局：waveStart 只会重新挂 3 秒预警，必须把存档里的首领本体和预警接回来。
      否则刷新页面等于白重置一次满血首领。 */
   var cpb = cpObj(cp.boss);
