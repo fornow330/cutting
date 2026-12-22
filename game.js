@@ -395,13 +395,13 @@ var UPG = [
 
 /* 双卡合成进化：两张卡各达到 req 级后必定出现 */
 var EVO = [
-  {id:'evo_a', name:'湮灭弹头', need:['dmg','crit'],  req:3, desc:'重型弹头 + 弱点洞察 → 伤害 +60%，暴击 +15%',
+  {id:'evo_a', name:'湮灭弹头', need:['dmg','crit'],  req:3, desc:'重型弹头 + 弱点洞察 → 伤害 +60%，暴击率 +15%、暴击伤害 +20%',
    apply:function(p){p.dmgAdd+=0.6;p.crit+=0.15;p.cmul+=0.2;}},
   {id:'evo_b', name:'散射风暴', need:['shot','pierce'], req:3, desc:'多管齐射 + 穿甲弹芯 → 弹丸 +2，穿透 +2',
    apply:function(p){p.shots+=2;p.pierce+=2;}},
   {id:'evo_c', name:'领域超载', need:['shock','aura'], req:3, desc:'冲击发生器 + 灼烧领域 → 范围翻倍，伤害 +40%',
-   apply:function(p){p.dmg*=1.4;p.shock*=2;p.aura*=2;}},
-  {id:'evo_d', name:'穿云弹道', need:['range','rate'], req:3, desc:'远距校准 + 快速扳机 → 射程 +30%，射速 +30%',
+   apply:function(p){p.dmg*=1.4;p.shockR=(p.shockR||1)*2;p.auraR=(p.auraR||1)*2;}},
+  {id:'evo_d', name:'穿云弹道', need:['range','rate'], req:3, desc:'远距校准 + 快速扳机 → 射程 +30%，弹速 +25%，射速 +30%',
    apply:function(p){p.rng*=1.3;p.pbs*=1.25;p.rate*=1.3;}},
   {id:'evo_e', name:'钢铁壁垒', need:['hp','armor'],  req:3, desc:'强化装甲 + 复合涂层 → 上限 +60，减伤 +12%',
    apply:function(p){p.hpMax+=60;p.hp+=60;p.armor+=0.12;}},
@@ -423,7 +423,7 @@ var SCHOOLS = {
          apply:function(p){p.splash=(p.splash||0)+0.4;}},
   field:{name:'领域', need:3, title:'领域共振',
          desc:'冲击与灼烧范围 +60%，秒回 +0.8',
-         apply:function(p){p.shock*=1.6;p.aura*=1.6;p.regen+=0.8;}}
+         apply:function(p){p.shockR=(p.shockR||1)*1.6;p.auraR=(p.auraR||1)*1.6;p.regen+=0.8;}}
 };
 
 var MODS = [
@@ -457,7 +457,7 @@ var MODS = [
   {id:'frenzy',  name:'濒死狂化', tip:'敌人血量低于 35% 时移速 +50%', k:'down'},
   {id:'sniper',  name:'狙击手',  tip:'远程敌人弹速 +60%、伤害 +35%', k:'down'},
   {id:'swarmlord',name:'虫群领主', tip:'每波额外刷出 6 只小怪', k:'down'},
-  {id:'noheal',  name:'绝疗',    tip:'治疗掉落 -70%，所有回血 -40%', k:'down'},
+  {id:'noheal',  name:'绝疗',    tip:'治疗掉落 -70%，自然回血 -40%', k:'down'},
   {id:'bossrage',name:'首领狂怒', tip:'首领攻速 +25%、伤害 +25%', k:'down'},
   {id:'pact',    name:'血债',    tip:'伤害 +50%，生命上限 -20%', k:'mix'},
   {id:'shadow',  name:'疾影',    tip:'移速 +35%，护甲 -50%', k:'mix'},
@@ -1377,8 +1377,8 @@ function newGame(){
     coreGain: 1 + 0.10*(m.fortune||0),
     luck:0,
     vx:0, vy:0, mvx:0, mvy:0, smvx:0, smvy:0,
-    level:1, exp:0, expNext:14,
-    shock:0, aura:0, aim:-Math.PI/2,
+    level:1, exp:0, expNext:32,
+    shock:0, aura:0, shockR:1, auraR:1, aim:-Math.PI/2,
     char: ch.key, charName: ch.name, color: ch.color,
     invul:0, hurtFlash:0
   };
@@ -2627,6 +2627,7 @@ function resumeRun(){
     numF('r', 14); numF('regenBoost', 0); numF('dmgAdd', 0); numF('splash', 0);
     numF('luck', 0); numF('vx', 0); numF('vy', 0); numF('smvx', 0); numF('smvy', 0); numF('mvx', 0); numF('mvy', 0);
     numF('cd', 0); numF('aim', -Math.PI/2); numF('shock', 0); numF('aura', 0);
+    numP('shockR', 1); numP('auraR', 1);
     numF('invul', 0); numF('hurtFlash', 0); numF('bSpread', 0.13); numF('pierce', 0);
     numP('coreGain', 1); numP('dmgTake', 1); numP('pbs', 1250); numP('bR', 5); numP('bLife', 1.4);
     numP('shots', 1);
@@ -2640,13 +2641,13 @@ function resumeRun(){
        hpMax 为 0 → 血条上限归零、hp 被钳成 0 却还活着。
        等级必须先取整/夹紧：旧档只有整数级，坏档写 1.5 会让面板和经验曲线一起出错 */
     pp.level = Math.floor(Math.max(1, Math.min(LEVEL_CAP, Number(pp.level) || 1)));
-    /* 缺失/坏掉的 expNext 以前一律回落 8：v168 新局首级阈值已改成 14，
-       继续旧续局仍会在第 3 杀就弹选卡。首级统一按 14 走，其它等级按当前成长曲线补算 */
+    /* 缺失/坏掉的 expNext 以前一律回落 8：v184 新局首级阈值改成 32，开局约 24 秒才第一次选卡 */
     if (!(pp.expNext > 0)){
-      pp.expNext = pp.level === 1 ? 14 : Math.min(1e12, Math.round(8 * Math.pow(1.19, pp.level - 1)));
+      pp.expNext = pp.level === 1 ? 32 : Math.min(1e12, Math.round(8 * Math.pow(1.19, pp.level - 1)));
     }
-    /* 老续局点里 2 级阈值可能只有 10：低于首级 14 会倒挂，续局后升级反而变快 */
-    if (pp.expNext < 14) pp.expNext = 14;
+    /* 旧续局点可能把阈值写成 8/10/14：首级旧档统一提到 32，其它等级最低 14，避免倒挂 */
+    if (pp.level === 1 && pp.expNext < 32) pp.expNext = 32;
+    else if (pp.expNext < 14) pp.expNext = 14;
     if (!(pp.hpMax > 0)) pp.hpMax = 100;
     if (!(pp.rate > 0)) pp.rate = 1.6;
     if (!(pp.dmg > 0)) pp.dmg = 12;
@@ -4831,7 +4832,7 @@ function update(dt){
     G.shockT -= dt;
     if (G.shockT <= 0){
       G.shockT = 3.5;
-      var R = 118 + 26*p.shock;
+      var R = (118 + 26*p.shock) * (p.shockR || 1);
       G.rings.push({x:p.x, y:p.y, r:10, mx:R, life:0.45, max:0.45, col:P.cyRGB});
       for (j=0;j<G.enemies.length;j++){
         var se = G.enemies[j];
@@ -4849,7 +4850,7 @@ function update(dt){
     G.auraT -= dt;
     if (G.auraT <= 0){
       G.auraT = 0.5;
-      var AR = 96 + 14*p.aura;
+      var AR = (96 + 14*p.aura) * (p.auraR || 1);
       for (j=0;j<G.enemies.length;j++){
         var ae = G.enemies[j];
         if (!ae.dead && dist2(p.x,p.y,ae.x,ae.y) < AR*AR){
@@ -5543,7 +5544,7 @@ function drawPlayer(){
   ctx.beginPath(); ctx.arc(0,0,90,0,6.28); ctx.fill();
 
   if (p.aura > 0){
-    var ar = 96 + 14*p.aura;
+    var ar = (96 + 14*p.aura) * (p.auraR || 1);
     ctx.beginPath(); ctx.arc(0,0,ar,0,6.28);
     ctx.strokeStyle = 'rgba(240,120,60,0.22)';
     ctx.fillStyle = 'rgba(240,110,40,0.028)';
