@@ -2551,7 +2551,9 @@ function resumeRun(){
      新刷的小怪直接落在圈外。 */
   G.half = cpNum(cp.half, G.half, 200, 1e5);
   G.swords = cpNum(cp.swords, 0, 0, 3);
-  G.rerollExtra = cpNum(cp.rerollExtra, 0, 0, 20);
+  /* 重抽次数是商店可以反复买的资源：正常一局可能买到 20 次以上，
+     存档夹到 20 会在续局时悄悄吞掉玩家已购买的次数。这里只防坏档，不设游戏上限。 */
+  G.rerollExtra = cpNum(cp.rerollExtra, 0, 0, 999);
   G.swordDmg = cpBool(cp.swordDmg,false); G.swordCool = [0,0,0]; G.swordBlock = cpNum(cp.swordBlock, 0, 0, 1e6);
   /* 飞剑冷却按存档恢复：之前固定清零，暂停页刷新/续局后淬锋飞剑会立刻再打一轮。 */
   if (Array.isArray(cp.swordCool)){
@@ -3259,6 +3261,10 @@ function spawnBounty(){
   if (G.wave < 3 || G.wave % 5 === 0) return;   /* 首领波已经有 boss，不再叠一只 */
   /* 本波已经刷过：续局会重跑 waveStart，不记标记等于刷新一次白拿一只悬赏（金币+星核） */
   if (G.bountyWave === G.wave) return;
+  /* 同一时间只能有一只悬赏：跨波没打死的旧悬赏会在 waveStart 被抹掉悬赏标记，
+     正常不会走到这里；但续局/异常入口一旦让旧悬赏仍然带 bounty 标记，
+     再生成一只就会让 G.bountyRef 只认新的，旧怪变成“无奖励精英”继续追人。 */
+  if (G.bountyRef && !G.bountyRef.dead && (G.enemies || []).indexOf(G.bountyRef) >= 0) return;
   var e = spawnEnemy(G.wave >= 6 ? 'tank' : 'swarm');
   /* 先置标记再检查生成结果：场上满员时 spawnEnemy 返回 null，
      标记却已经落下，这一波的悬赏就被整条吞掉、之后也不再补 */
