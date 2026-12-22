@@ -466,7 +466,7 @@ var MODS = [
 ];
 
 var SHOP_POOL = [
-  {id:'med',    name:'急救包',   base:26, desc:'缺血越多补得越多；满血只补 20%，价格也减半',
+  {id:'med',    name:'急救包',   base:26, desc:'缺血越多补得越多；满血时半价，但不会回血',
    apply:function(p){ var miss = Math.min(1, Math.max(0, 1 - p.hp/(p.hpMax||1))); p.hp = Math.min(p.hpMax, p.hp + p.hpMax*(0.2 + 0.3*miss)); }},
   {id:'plate',  name:'装甲板',   base:32, desc:'生命上限 +30，并回满这部分',    apply:function(p){p.hpMax+=30;p.hp+=30;}},
   {id:'ammo',   name:'弹头校准', base:38, desc:'全部伤害 +12%',                apply:function(p){p.dmgAdd+=0.12;}},
@@ -474,7 +474,7 @@ var SHOP_POOL = [
   {id:'magnet', name:'磁力核心', base:26, desc:'拾取范围 +30%',                apply:function(p){p.collect*=1.3;}},
   {id:'boots',  name:'轻装鞋',   base:30, desc:'移动速度 +8%',                 apply:function(p){p.spd*=1.08;}},
   {id:'luck',   name:'幸运护符', base:28, max:4, desc:'补给掉落概率 +6%',            apply:function(p){p.luck+=0.06;}},
-  {id:'reroll', name:'战术重抽', base:24, desc:'每级重抽次数永久 +1',        apply:function(p){G.rerollExtra=(G.rerollExtra||0)+1; G.rerolls++;}},
+  {id:'reroll', name:'战术重抽', base:24, desc:'本局重抽次数 +1',        apply:function(p){G.rerollExtra=(G.rerollExtra||0)+1; G.rerolls++;}},
   {id:'shock',  name:'冲击电容', base:44, max:4, desc:'冲击发生器 +1 级',             apply:function(p){p.shock++;}},
   {id:'aura',   name:'灼烧核心', base:44, max:4, desc:'灼烧领域 +1 级',               apply:function(p){p.aura++;}},
   {id:'ap',     name:'穿甲弹',   base:50, max:8, desc:'弹丸穿透 +1（最多 8 层，满层后不再上架）', apply:function(p){p.pierce++;}}
@@ -8994,6 +8994,10 @@ function gameOver(){
   G.state = 'over';
   releaseAwake();
   G.shake = 20;
+  /* 死亡时通常还握着摇杆/按着方向键：结算页会盖住 canvas，松开手指的
+     pointerup 可能收不到，复活后就带着旧方向自己跑。这里把输入状态清掉。 */
+  JOY.active = false; JOY.dx = 0; JOY.dy = 0; JOY.tx = 0; JOY.ty = 0;
+  keys = {};
   /* 死亡会中断连杀：计时器在 over 状态不再递减，如果复活时原样带回去，
      死亡瞬间冻结的 comboK / comboT 会变成复活后白送的伤害加成。最高连杀记录保留。 */
   G.comboK = 0;
@@ -10108,6 +10112,8 @@ function startRun(isDaily, dayKey, seed, keepCp){
   } catch(e){}
   keepAwake();
   JOY.active = false; JOY.dx = 0; JOY.dy = 0;
+  /* 从暂停页/结算页按着方向键点“继续/再来一局”时，旧键值会被新局继承 */
+  keys = {};
   showScreen(null);
   toast(isDaily ? (EN_LANG ? 'Daily Challenge · ' + dayKey : '每日挑战 ' + dayKey)
                 : (EN_LANG ? 'Wave 1' : '第 1 波'));
@@ -10149,6 +10155,10 @@ function togglePause(){
   if (!G) return;
   if (G.state === 'playing'){
     G.state = 'paused';
+    /* 暂停是离开战斗：手动点暂停时手指可能还压在摇杆上，overlay 出现后
+       pointerup 不一定会回到 canvas，旧的 dx/dy 会一直留着，继续后角色自己跑。 */
+    JOY.active = false; JOY.dx = 0; JOY.dy = 0; JOY.tx = 0; JOY.ty = 0;
+    keys = {};
     renderBuild();
     showScreen('scrPause');
     /* 暂停是玩家主动离开战斗：立刻落盘，避免崩溃/被系统杀掉后回到更早的存档。 */
@@ -10344,6 +10354,12 @@ function endJoy(ev){
 }
 pBind(cvs, 'pointerup', endJoy);
 pBind(cvs, 'pointercancel', endJoy);
+/* 指针捕获在个别浏览器/系统手势下会失效，手指在 canvas 外抬起时
+   canvas 收不到 pointerup，摇杆就定在最后方向。全局兜一层，仍按 pointerId 校验。 */
+if (HAS_PE){
+  window.addEventListener('pointerup', endJoy, true);
+  window.addEventListener('pointercancel', endJoy, true);
+}
 
 document.addEventListener('visibilitychange', function(){
   if (document.hidden && G){
