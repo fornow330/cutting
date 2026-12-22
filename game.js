@@ -2700,7 +2700,9 @@ function resumeRun(){
     for (var stk in G.stacks){
       if (_upgOk[stk] === undefined){ delete G.stacks[stk]; continue; }
       var stv = cpNum(G.stacks[stk], 0, 0, 99);
-      if (stv > 0) G.stacks[stk] = Math.min(_upgOk[stk], Math.round(stv)); else delete G.stacks[stk];
+      /* max:0 表示“无上限”（战场急救），不能当成 0 层上限把读档层数直接抹成 0 */
+      var _capU = _upgOk[stk] > 0 ? _upgOk[stk] : 99;
+      if (stv > 0) G.stacks[stk] = Math.min(_capU, Math.round(stv)); else delete G.stacks[stk];
     }
     var _evoOk = {}, _schOk = {};
     for (var _ei0=0; _ei0<EVO.length; _ei0++) _evoOk[EVO[_ei0].id] = 1;
@@ -3126,11 +3128,24 @@ function resumeRun(){
         if (!_pk0 || typeof _pk0 !== 'object' || typeof _pk0.id !== 'string') continue;
         if (_pk0.kind === 'evo'){
           for (var _pe=0; _pe<EVO.length; _pe++){
-            if (EVO[_pe].id === _pk0.id){ _restoredPicks.push({kind:'evo', def:EVO[_pe]}); break; }
+            if (EVO[_pe].id === _pk0.id){
+              if (!G.evoDone[EVO[_pe].id]) _restoredPicks.push({kind:'evo', def:EVO[_pe]});
+              break;
+            }
           }
         } else if (_pk0.kind === 'upg'){
           for (var _pu=0; _pu<UPG.length; _pu++){
-            if (UPG[_pu].id === _pk0.id){ _restoredPicks.push({kind:'upg', def:UPG[_pu]}); break; }
+            var _pud = UPG[_pu];
+            if (_pud.id !== _pk0.id) continue;
+            /* 坏档/旧档快照可能存着已经满层的卡；恢复时先按当前实际等级过滤，
+               否则选下去只会让层数超过 max 或给已经满层的属性继续加 */
+            if (_pud.max > 0 && (G.stacks[_pud.id] || 0) >= _pud.max) break;
+            if ((_pud.id === 'shock' || _pud.id === 'aura') && (G.player[_pud.id] || 0) >= _pud.max) break;
+            if (_pud.id === 'pierce' && (G.player.pierce || 0) >= 8) break;
+            if (_pud.id === 'luck' && (G.player.luck || 0) >= 0.24 - 1e-9) break;
+            if (_pud.id === 'heal' && G.player.hp >= G.player.hpMax * 0.98) break;
+            _restoredPicks.push({kind:'upg', def:_pud});
+            break;
           }
         }
       }
@@ -8836,6 +8851,9 @@ function chooseUpgrade(i){
     toast(EN_LANG ? ('Evolve · ' + (enName('evo', pk.def.id) || pk.def.name)) : ('进化：' + pk.def.name));
   } else {
     G.stacks[pk.def.id] = (G.stacks[pk.def.id] || 0) + 1;
+    /* 续局快照/手改档里的卡可能已经超过该卡自己的 max：先按 max 夹紧，避免层数
+       越过上限、提前满足进化条件；正常发牌路径 upgPool 已经挡过一次 */
+    if (pk.def.max > 0 && G.stacks[pk.def.id] > pk.def.max) G.stacks[pk.def.id] = pk.def.max;
     pk.def.apply(G.player);
     if (pk.def.id === 'shock') G.player.shock = Math.min(4, G.player.shock);
     if (pk.def.id === 'aura')  G.player.aura  = Math.min(4, G.player.aura);
