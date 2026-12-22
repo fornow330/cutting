@@ -475,8 +475,8 @@ var SHOP_POOL = [
   {id:'boots',  name:'轻装鞋',   base:30, desc:'移动速度 +8%',                 apply:function(p){p.spd*=1.08;}},
   {id:'luck',   name:'幸运护符', base:28, max:4, desc:'补给掉落概率 +6%',            apply:function(p){p.luck+=0.06;}},
   {id:'reroll', name:'战术重抽', base:24, desc:'本局重抽次数 +1',        apply:function(p){G.rerollExtra=(G.rerollExtra||0)+1; G.rerolls++;}},
-  {id:'shock',  name:'冲击电容', base:44, max:4, desc:'冲击发生器 +1 级',             apply:function(p){p.shock++;}},
-  {id:'aura',   name:'灼烧核心', base:44, max:4, desc:'灼烧领域 +1 级',               apply:function(p){p.aura++;}},
+  {id:'shock',  name:'冲击电容', base:44, max:4, desc:'冲击发生器 +1 级', school:'blast', apply:function(p){p.shock++;}},
+  {id:'aura',   name:'灼烧核心', base:44, max:4, desc:'灼烧领域 +1 级',   school:'field', apply:function(p){p.aura++;}},
   {id:'ap',     name:'穿甲弹',   base:50, max:8, desc:'弹丸穿透 +1（最多 8 层，满层后不再上架）', apply:function(p){p.pierce++;}}
 ];
 /* 首领战利品池：急救包在满血时会被浪费，单独排除 */
@@ -1408,9 +1408,9 @@ function newGame(){
   }
 
   /* 开局补给：脚边撒三枚小晶体，warmup 时不用干站着。
-     首级经验从 8 提到 14：开局 6 颗晶体 + 起始 6 只小怪合计可给 12 经验，
-     原来 8 的门槛下第 3 杀左右（约 8~9 秒）就弹第一次选卡，玩家反馈“开局节奏过快”。
-     14 能把第一次选卡推到清完起始怪之后，又保留晶体作为起步引导。 */
+     首级经验阈值在 v184 提到 32：开局 6 颗晶体 + 起始 6 只小怪合计约 12 经验，
+     原来 8/14 的门槛下都会在清完起始怪前弹第一次选卡；
+     32 把首卡推到约 22 秒，既保留晶体引导，又不再打断开局走位。 */
   var starterGems = [
     {x:p.x+118, y:p.y-16, v:2, pull:false, age:0},
     {x:p.x-104, y:p.y+58, v:2, pull:false, age:0},
@@ -1972,6 +1972,8 @@ function killEnemy(e){
     var loot = lp2.length ? lp2[Math.floor(Math.random() * lp2.length)] : null;
     if (loot){
       loot.apply(G.player);
+      /* 首领战利品也可能直接给冲击/灼烧：和商店购买一样计入等级与同系进度 */
+      recordShopLevel(loot);
       addLootFx(e.x, e.y, loot.name);
     }
   } else {
@@ -2627,8 +2629,13 @@ function resumeRun(){
     numF('r', 14); numF('regenBoost', 0); numF('dmgAdd', 0); numF('splash', 0);
     numF('luck', 0); numF('vx', 0); numF('vy', 0); numF('smvx', 0); numF('smvy', 0); numF('mvx', 0); numF('mvy', 0);
     numF('cd', 0); numF('aim', -Math.PI/2); numF('shock', 0); numF('aura', 0);
-    numP('shockR', 1); numP('auraR', 1);
+    /* 冲击/灼烧等级最高 4，坏档写进 99 会让半径和伤害离谱；倍率也夹紧到 0.5~8 */
+    pp.shock = Math.max(0, Math.min(4, Math.round(Number(pp.shock) || 0)));
+    pp.aura  = Math.max(0, Math.min(4, Math.round(Number(pp.aura)  || 0)));
+    pp.shockR = Math.max(0.5, Math.min(8, Number(pp.shockR) || 1));
+    pp.auraR  = Math.max(0.5, Math.min(8, Number(pp.auraR)  || 1));
     numF('invul', 0); numF('hurtFlash', 0); numF('bSpread', 0.13); numF('pierce', 0);
+    pp.pierce = Math.max(0, Math.min(8, Math.round(Number(pp.pierce) || 0)));
     numP('coreGain', 1); numP('dmgTake', 1); numP('pbs', 1250); numP('bR', 5); numP('bLife', 1.4);
     numP('shots', 1);
     /* 手改成对象/数组时 Math.round 会得到 NaN，射速循环直接 0 发、穿透循环也失效；
@@ -2702,6 +2709,16 @@ function resumeRun(){
   for (var sck in G.school){
     var scv = cpNum(G.school[sck], 0, 0, 99);
     if (scv > 0) G.school[sck] = Math.round(scv); else delete G.school[sck];
+  }
+  /* 旧档/坏档里商店买过的冲击、灼烧、穿甲可能没有写入 stacks：
+     以实际等级补回层数，否则卡池会继续发同一张卡，把冲击/穿透顶过 4/8 上限。 */
+  if (G.player){
+    G.stacks.shock = Math.max(G.stacks.shock || 0, Math.min(4, G.player.shock || 0));
+    G.stacks.aura  = Math.max(G.stacks.aura  || 0, Math.min(4, G.player.aura  || 0));
+    G.stacks.pierce = Math.max(G.stacks.pierce || 0, Math.min(5, G.player.pierce || 0));
+    if (G.stacks.shock) G.stacks.shock = Math.min(4, G.stacks.shock);
+    if (G.stacks.aura) G.stacks.aura = Math.min(4, G.stacks.aura);
+    if (G.stacks.pierce) G.stacks.pierce = Math.min(5, G.stacks.pierce);
   }
   G.mods = (Array.isArray(cp.mods) ? cp.mods : []).map(function(m){
     /* 存档里的 mods 可能被写坏（null / 字符串 / 不存在的 id）：这里读 m.st 会直接抛，
@@ -3793,15 +3810,25 @@ function rollShop(keepLocks){
   renderShop();
 }
 
+/* 每次买完/刷新前重算未售商品价格：shopPrice 里含 shopBuys 累计涨价，
+   但 shopItems 的 price 是进店/刷新时的快照，不重算就会让同一家店后续商品继续卖旧价。 */
+function refreshShopPrices(){
+  for (var ri=0; ri<shopItems.length; ri++){
+    var it = shopItems[ri];
+    if (it && !it.sold) it.price = shopPrice(it.def);
+  }
+}
+
 function renderShop(){
+  refreshShopPrices();
   document.getElementById('shopCoins').textContent = fmt(coinNow());
   /* 价格随购买次数和重抽次数上浮，但不告诉玩家就会觉得"怎么越来越贵" */
   var stEl = document.getElementById('shopTip');
   if (stEl){
     var nb = (G && G.shopBuys) || 0, nr = (G && G.shopRolls) || 0;
     stEl.textContent = (nb || nr)
-      ? (EN_LANG ? ('Bought ' + nb + ' · rerolled ' + nr + ' · next restock +' + Math.round(26 * nb + 12 * nr) + '%')
-                 : ('本局已买 ' + nb + ' 件 · 重抽 ' + nr + ' 次 · 下次刷新价格上浮 ' + Math.round(26 * nb + 12 * nr) + '%'))
+      ? (EN_LANG ? ('Bought ' + nb + ' · rerolled ' + nr + ' · current prices +' + Math.round(26 * nb + 12 * nr) + '%')
+                 : ('本局已买 ' + nb + ' 件 · 重抽 ' + nr + ' 次 · 当前价格上浮 ' + Math.round(26 * nb + 12 * nr) + '%'))
       : (shopWave > 5
           ? (EN_LANG ? ('This wave ×' + (1 + 0.10 * (shopWave - 5)).toFixed(1) + ' base price')
                      : ('本波价位 ×' + (1 + 0.10 * (shopWave - 5)).toFixed(1) + '（随波次上浮）'))
@@ -3969,7 +3996,9 @@ function buyAllShop(maxN){
     var opts = [];
     for (var i=0; i<shopItems.length; i++){
       var s2 = shopItems[i];
-      if (s2 && !s2.sold && !shopMaxed(s2.def)) opts.push({p: s2.price, k: 0, it: s2});
+      /* 价格必须现算：本轮每买一件，shopBuys 就 +1，货架上旧 price 是上一轮的快照，
+         沿用旧价会让“按住全买”绕过逐件累计涨价，比单买便宜。 */
+      if (s2 && !s2.sold && !shopMaxed(s2.def)) opts.push({p: shopPrice(s2.def), k: 0, it: s2});
     }
     var ns = G.swords || 0;
     if (ns < 3) opts.push({p: 70 + ns*80, k: 1});
@@ -3982,6 +4011,7 @@ function buyAllShop(maxN){
     if (!pick) break;
     if (pick.k === 0){
       G.coins -= pick.p;
+      pick.it.price = pick.p;
       pick.it.sold = true;
       /* v77：条目上的 locked 只在刷新时打；"先点锁、马上买"这个顺序下它是 undefined，
          旧判断不写 shopSoldLk、不解锁，刷新后同一件仍以未售锁定返场——同一件可反复买。
@@ -3991,6 +4021,7 @@ function buyAllShop(maxN){
         if (S.shopLock) delete S.shopLock[pick.it.def.id]; pick.it.locked = false; }
       G.shopBuys = (G.shopBuys || 0) + 1;
       pick.it.def.apply(G.player);
+      recordShopLevel(pick.it.def);
     } else {
       G.coins -= pick.p;
       if (pick.k === 1) addBlade(); else upgradeBlades();
@@ -4012,6 +4043,34 @@ function buyAllShop(maxN){
   sfx('coin');
 }
 
+
+/* 商店直接卖的冲击/灼烧是“+1 级”，不是独立的临时加成：
+   计入 G.stacks 才能和强化卡共用 4 级上限、参与进化条件，也计入同系质变进度。 */
+function recordShopLevel(def){
+  if (!def) return;
+  /* 穿甲（商店 id 是 ap，强化卡 id 是 pierce）同样计入层数，
+     否则商店/战利品买的穿甲不计入进化条件，卡池也可能重复顶到上限。 */
+  if (def.id === 'ap'){
+    G.stacks.pierce = Math.min(5, (G.stacks.pierce || 0) + 1);
+    return;
+  }
+  if (def.id !== 'shock' && def.id !== 'aura') return;
+  G.stacks[def.id] = Math.min(4, (G.stacks[def.id] || 0) + 1);
+  var schKey = def.school;
+  if (!schKey || !SCHOOLS[schKey]) return;
+  G.school[schKey] = (G.school[schKey] || 0) + 1;
+  var sd = SCHOOLS[schKey];
+  if (G.school[schKey] >= schoolNeed(schKey) && !G.schoolDone[schKey]){
+    G.schoolDone[schKey] = true;
+    sd.apply(G.player);
+    G.player.shockR = Math.max(0.5, Math.min(8, Number(G.player.shockR) || 1));
+    G.player.auraR = Math.max(0.5, Math.min(8, Number(G.player.auraR) || 1));
+    toast(EN_LANG ? ('School · ' + sd.title + ': ' + sd.desc) : ('质变 · ' + sd.title + '：' + sd.desc));
+    G.shake = Math.max(G.shake, 10);
+    sfx('coin');
+  }
+}
+
 function buyShopItem(i){
   var s2 = shopItems[i];
   if (!s2 || s2.sold) return;
@@ -4025,6 +4084,7 @@ function buyShopItem(i){
     if (S.shopLock) delete S.shopLock[s2.def.id]; s2.locked = false; }
   G.shopBuys = (G.shopBuys || 0) + 1;
   s2.def.apply(G.player);
+  recordShopLevel(s2.def);
   toast(EN_LANG ? (enName('shop', s2.def.id) || s2.def.name) : s2.def.name);
   sfx('coin');
   renderShop();
@@ -4105,7 +4165,7 @@ function addExp(v){
     if (++guard > 120){ p.exp = 0; break; }
     p.exp -= p.expNext;
     p.level++;
-    /* 经验阈值不能倒挂：首级特意调到 14 后，2 级按旧公式只有 10，
+    /* 经验阈值不能倒挂：首级现在是 32，2 级按旧公式只有 10，
        二级反而比一级更快，升级节奏忽快忽慢。后续曲线低于当前阈值时保持当前值。 */
     var _nextExp = Math.round(8 * Math.pow(1.19, p.level-1));
     if (_nextExp < p.expNext) _nextExp = p.expNext;
@@ -7787,6 +7847,7 @@ function codexKey(){
   k.push(S.stats.runs, S.stats.kills, (S.best && S.best.wave) || 0);
   k.push(Object.keys(S.modSeen || {}).length, Object.keys(S.ach || {}).length);
   k.push(Object.keys(S.pickStats || {}).length);
+  k.push('ps' + Object.keys(S.pickStats || {}).sort().map(function(id){ return id + ':' + (S.pickStats[id] || 0); }).join(','));
   k.push(Object.keys(S.set.lockUpg || {}).sort().join(','));
   k.push(Object.keys(S.bossBook || {}).length, Object.keys(S.monKills || {}).length);
   k.push('u' + (UPGF_ON || 0) + 'a' + (ACH_F || 0));
@@ -8455,6 +8516,10 @@ function upgPool(noLock){
   for (var i=0;i<UPG.length;i++){
     var u = UPG[i], lv = G.stacks[u.id] || 0;
     if (u.max > 0 && lv >= u.max) continue;
+    /* 冲击/灼烧还能从商店直接买等级；实际等级到上限时也不能再从卡池发同一张 */
+    if ((u.id === 'shock' || u.id === 'aura') && (p[u.id] || 0) >= u.max) continue;
+    /* 穿甲弹商店也能买到 8 层；卡池最多 5 层，两者叠加不能超过商店写死的总上限 8 */
+    if (u.id === 'pierce' && (p.pierce || 0) >= 8) continue;
     if (!noLock && S.set.lockUpg && S.set.lockUpg[u.id]) continue;
     if (u.id === 'heal' && p.hp >= p.hpMax*0.98) continue;
     /* 稀有卡不早期出现：池子脏会挤掉基础强化，前 8 波也很难吃下代价 */
@@ -8707,10 +8772,19 @@ function chooseUpgrade(i){
   if (pk.kind === 'evo'){
     G.evoDone[pk.def.id] = true;
     pk.def.apply(G.player);
+    /* 进化也能叠穿透/范围倍率：商店买到上限后再进化时夹回总上限，避免越过 8 层/8 倍 */
+    if (pk.def.id === 'evo_b') G.player.pierce = Math.min(8, G.player.pierce);
+    G.player.shockR = Math.max(0.5, Math.min(8, Number(G.player.shockR) || 1));
+    G.player.auraR = Math.max(0.5, Math.min(8, Number(G.player.auraR) || 1));
     toast(EN_LANG ? ('Evolve · ' + (enName('evo', pk.def.id) || pk.def.name)) : ('进化：' + pk.def.name));
   } else {
     G.stacks[pk.def.id] = (G.stacks[pk.def.id] || 0) + 1;
     pk.def.apply(G.player);
+    if (pk.def.id === 'shock') G.player.shock = Math.min(4, G.player.shock);
+    if (pk.def.id === 'aura')  G.player.aura  = Math.min(4, G.player.aura);
+    if (pk.def.id === 'pierce') G.player.pierce = Math.min(8, G.player.pierce);
+    G.player.shockR = Math.max(0.5, Math.min(8, Number(G.player.shockR) || 1));
+    G.player.auraR = Math.max(0.5, Math.min(8, Number(G.player.auraR) || 1));
     var schKey = pk.def.school;
     if (schKey){
       G.school[schKey] = (G.school[schKey] || 0) + 1;
@@ -8718,6 +8792,8 @@ function chooseUpgrade(i){
       if (G.school[schKey] >= schoolNeed(schKey) && !G.schoolDone[schKey]){
         G.schoolDone[schKey] = true;
         sd.apply(G.player);
+        G.player.shockR = Math.max(0.5, Math.min(8, Number(G.player.shockR) || 1));
+        G.player.auraR = Math.max(0.5, Math.min(8, Number(G.player.auraR) || 1));
         toast(EN_LANG ? ('School · ' + sd.title + ': ' + sd.desc) : ('质变 · ' + sd.title + '：' + sd.desc));
         G.shake = Math.max(G.shake, 10);
         sfx('coin');
