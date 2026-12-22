@@ -1,4 +1,4 @@
-const CACHE = 'gz-73f33a0eb1';
+const CACHE = 'gz-9e63e4b6e5';
 const CORE = ['./','./index.html','./manifest.webmanifest','./icon.svg','./icon-192.png','./icon-512.png'];
 self.addEventListener('install', function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){ return c.addAll(CORE); }).catch(function(){}).then(function(){ return self.skipWaiting(); }));

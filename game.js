@@ -2628,6 +2628,8 @@ function resumeRun(){
        相机速度变成 NaN，轻则结算页显示 NaN，重则整局物理失效 */
     numF('r', 14); numF('regenBoost', 0); numF('dmgAdd', 0); numF('splash', 0);
     numF('luck', 0); numF('vx', 0); numF('vy', 0); numF('smvx', 0); numF('smvy', 0); numF('mvx', 0); numF('mvy', 0);
+    /* 幸运每级 6%，商店/卡池都写死 4 级；坏档写进 99 会让掉落概率离谱 */
+    pp.luck = Math.max(0, Math.min(0.24, Number(pp.luck) || 0));
     numF('cd', 0); numF('aim', -Math.PI/2); numF('shock', 0); numF('aura', 0);
     /* 冲击/灼烧等级最高 4，坏档写进 99 会让半径和伤害离谱；倍率也夹紧到 0.5~8 */
     pp.shock = Math.max(0, Math.min(4, Math.round(Number(pp.shock) || 0)));
@@ -2643,7 +2645,7 @@ function resumeRun(){
     var _shN = Math.round(Number(pp.shots));
     pp.shots = isFinite(_shN) ? Math.max(1, Math.min(20, _shN)) : 1;
     var _pcN = Math.round(Number(pp.pierce));
-    pp.pierce = isFinite(_pcN) ? Math.max(0, Math.min(99, _pcN)) : 0;
+    pp.pierce = isFinite(_pcN) ? Math.max(0, Math.min(8, _pcN)) : 0;
     /* 这几个值为 0 或负会直接出事：expNext 为 0 → addExp 的 while 永远减不掉经验，
        hpMax 为 0 → 血条上限归零、hp 被钳成 0 却还活着。
        等级必须先取整/夹紧：旧档只有整数级，坏档写 1.5 会让面板和经验曲线一起出错 */
@@ -2716,9 +2718,11 @@ function resumeRun(){
     G.stacks.shock = Math.max(G.stacks.shock || 0, Math.min(4, G.player.shock || 0));
     G.stacks.aura  = Math.max(G.stacks.aura  || 0, Math.min(4, G.player.aura  || 0));
     G.stacks.pierce = Math.max(G.stacks.pierce || 0, Math.min(5, G.player.pierce || 0));
+    G.stacks.luck = Math.max(G.stacks.luck || 0, Math.min(4, Math.round((G.player.luck || 0) / 0.06)));
     if (G.stacks.shock) G.stacks.shock = Math.min(4, G.stacks.shock);
     if (G.stacks.aura) G.stacks.aura = Math.min(4, G.stacks.aura);
     if (G.stacks.pierce) G.stacks.pierce = Math.min(5, G.stacks.pierce);
+    if (G.stacks.luck) G.stacks.luck = Math.min(4, G.stacks.luck);
   }
   G.mods = (Array.isArray(cp.mods) ? cp.mods : []).map(function(m){
     /* 存档里的 mods 可能被写坏（null / 字符串 / 不存在的 id）：这里读 m.st 会直接抛，
@@ -3819,6 +3823,69 @@ function refreshShopPrices(){
   }
 }
 
+/* 商店“全买 N 件需 X / 现可买 N 件”必须和 buyAllShop 的真实逐件涨价一致：
+   每买一件 shopBuys+1，剩余商品价格会立刻上浮；只按当前快照求和会少报。
+   这里模拟 buyAllShop 的“每次选当前最便宜且买得起”的购买顺序。 */
+function shopQuote(coins){
+  var list = [];
+  for (var qi=0; qi<shopItems.length; qi++){
+    var it = shopItems[qi];
+    if (it && !it.sold && !shopMaxed(it.def)) list.push(it.def);
+  }
+  var baseBuys = (G && G.shopBuys) || 0;
+  var rolls = (G && G.shopRolls) || 0;
+  var baseSwords = (G && G.swords) || 0;
+  var startDmg = !!(G && G.swordDmg);
+  var swordsAtOpen = (G && G.shopSwordsAtOpen) || 0;
+  var waveM = 1 + 0.10 * Math.max(0, (shopWave || 0) - 5);
+  /* 急救包价格在 simulate 里随模拟中的 hp 逐次重算，不能在这里固定 */
+  function unit(def2, buys2, hpNow, hpMaxNow){
+    var hpM = 1;
+    if (def2.id === 'med' && hpMaxNow > 0){
+      var missNow = Math.min(1, Math.max(0, 1 - hpNow / hpMaxNow));
+      hpM = 0.5 + missNow;
+    }
+    return Math.round(def2.base * waveM * (1 + 0.26 * buys2 + 0.12 * rolls) * hpM);
+  }
+  function simulate(limit){
+    var items = list.slice();
+    var buys2 = baseBuys, ns = baseSwords, dmg = startDmg;
+    var hpNow = (G && G.player) ? G.player.hp : 100;
+    var hpMaxNow = (G && G.player && G.player.hpMax) ? G.player.hpMax : 100;
+    var left = limit, total = 0, count = 0;
+    for (var round=0; round<10; round++){
+      var opts = [];
+      for (var ii=0; ii<items.length; ii++) opts.push({p:unit(items[ii], buys2, hpNow, hpMaxNow), k:0, i:ii});
+      if (ns < 3) opts.push({p:70 + ns*80, k:1});
+      else if (!dmg && swordsAtOpen >= 3) opts.push({p:220, k:2});
+      if (!opts.length) break;
+      opts.sort(function(a,b){ return a.p - b.p; });
+      var pick = opts[0];
+      /* limit=null 表示“钱无限”，只算全买总价；否则模拟真实购买，买不起更贵的一律停 */
+      if (left !== null && left < pick.p) break;
+      if (left !== null) left -= pick.p;
+      total += pick.p; count++;
+      if (pick.k === 0){
+        var boughtDef = items[pick.i];
+        items.splice(pick.i, 1);
+        buys2++;
+        /* 急救包/装甲板会改变后续急救包的缺血价格；不复算会和真实全买差几金币 */
+        if (boughtDef.id === 'plate'){ hpMaxNow += 30; hpNow += 30; if (hpNow > hpMaxNow) hpNow = hpMaxNow; }
+        else if (boughtDef.id === 'med' && hpMaxNow > 0){
+          var missBuy = Math.min(1, Math.max(0, 1 - hpNow / hpMaxNow));
+          hpNow = Math.min(hpMaxNow, hpNow + hpMaxNow * (0.2 + 0.3 * missBuy));
+        }
+      }
+      else if (pick.k === 1) ns++;
+      else dmg = true;
+    }
+    return {total: total, count: count};
+  }
+  var all = simulate(null);
+  var aff = simulate(coins);
+  return {n: all.count, total: all.total, affordN: aff.count, affordSpent: aff.total};
+}
+
 function renderShop(){
   refreshShopPrices();
   document.getElementById('shopCoins').textContent = fmt(coinNow());
@@ -3833,33 +3900,14 @@ function renderShop(){
           ? (EN_LANG ? ('This wave ×' + (1 + 0.10 * (shopWave - 5)).toFixed(1) + ' base price')
                      : ('本波价位 ×' + (1 + 0.10 * (shopWave - 5)).toFixed(1) + '（随波次上浮）'))
           : (EN_LANG ? 'First buy at base price' : '首次购买按基础价'));
-    /* 全买预算：把"能不能一次买光"和"买完还剩多少"提前算出来，省得点完才发现少一件 */
-    var sumAll = 0, nAll = 0;
-    /* 预算必须和"按住全买"的实际行为一致：飞剑会连买 3 把、每把涨价，
-       原来只按当前这一把的价算一次，标“全买 4 件需 189”，真点下去扣 569 */
-    var allPrices = [];
-    for (var pi0=0; pi0<shopItems.length; pi0++){
-      if (shopItems[pi0] && !shopItems[pi0].sold && !shopMaxed(shopItems[pi0].def)){ sumAll += shopItems[pi0].price; nAll++; allPrices.push(shopItems[pi0].price); }
-    }
-    var nsb = G.swords || 0;
-    for (var sb0=nsb; sb0<3; sb0++){ var spb0 = 70 + sb0*80; sumAll += spb0; nAll++; allPrices.push(spb0); }
-    if (nsb >= 3 && !G.swordDmg && (G.shopSwordsAtOpen || 0) >= 3){ sumAll += 220; nAll++; allPrices.push(220); }
-    if (nAll){
-      var left0 = coinNow() - sumAll;
-      /* 钱不够时告诉玩家"现在这钱能拿下几件"，而不是只报一个缺多少 */
-      var affordN = 0, affordSum = 0;
-      if (left0 < 0){
-        var prices2 = allPrices.slice();
-        prices2.sort(function(a,b){ return a - b; });
-        var rest2 = coinNow();
-        for (var pa=0; pa<prices2.length; pa++){
-          if (rest2 >= prices2[pa]){ rest2 -= prices2[pa]; affordN++; affordSum += prices2[pa]; }
-        }
-      }
+    /* 全买预算：直接模拟 buyAllShop 的逐件涨价，不能再用当前价格快照求和 */
+    var qAll = shopQuote(coinNow());
+    if (qAll.n){
+      var left0 = coinNow() - qAll.total;
       stEl.textContent += ' · ' + (EN_LANG
-        ? ('all ' + nAll + ' = ' + fmt(sumAll) + ' · ' + (left0 >= 0 ? ('left ' + fmt(left0)) : ('short ' + fmt(-left0) + ' · can take ' + affordN)))
-        : ('全买 ' + nAll + ' 件需 ' + fmt(sumAll) + ' · ' + (left0 >= 0 ? ('余 ' + fmt(left0)) : ('缺 ' + fmt(-left0) + ' · 现可买 ' + affordN + ' 件')))
-        + (affordN > 0 && affordN < nAll ? (EN_LANG ? (' (' + fmt(affordSum) + ')') : ('（' + fmt(affordSum) + '）')) : ''));
+        ? ('all ' + qAll.n + ' = ' + fmt(qAll.total) + ' · ' + (left0 >= 0 ? ('left ' + fmt(left0)) : ('short ' + fmt(-left0) + ' · can take ' + qAll.affordN)))
+        : ('全买 ' + qAll.n + ' 件需 ' + fmt(qAll.total) + ' · ' + (left0 >= 0 ? ('余 ' + fmt(left0)) : ('缺 ' + fmt(-left0) + ' · 现可买 ' + qAll.affordN + ' 件')))
+        + (qAll.affordN > 0 && qAll.affordN < qAll.n ? (EN_LANG ? (' (' + fmt(qAll.affordSpent) + ')') : ('（' + fmt(qAll.affordSpent) + '）')) : ''));
     }
   }
   /* 排序按钮：不改 shopItems 本身，只改这一屏的显示顺序，买价与索引仍按原数组 */
@@ -4052,10 +4100,17 @@ function recordShopLevel(def){
      否则商店/战利品买的穿甲不计入进化条件，卡池也可能重复顶到上限。 */
   if (def.id === 'ap'){
     G.stacks.pierce = Math.min(5, (G.stacks.pierce || 0) + 1);
+    G.player.pierce = Math.max(0, Math.min(8, Number(G.player.pierce) || 0));
+    return;
+  }
+  if (def.id === 'luck'){
+    G.stacks.luck = Math.min(4, (G.stacks.luck || 0) + 1);
+    G.player.luck = Math.max(0, Math.min(0.24, Number(G.player.luck) || 0));
     return;
   }
   if (def.id !== 'shock' && def.id !== 'aura') return;
   G.stacks[def.id] = Math.min(4, (G.stacks[def.id] || 0) + 1);
+  G.player[def.id] = Math.max(0, Math.min(4, Math.round(Number(G.player[def.id]) || 0)));
   var schKey = def.school;
   if (!schKey || !SCHOOLS[schKey]) return;
   G.school[schKey] = (G.school[schKey] || 0) + 1;
@@ -8520,6 +8575,8 @@ function upgPool(noLock){
     if ((u.id === 'shock' || u.id === 'aura') && (p[u.id] || 0) >= u.max) continue;
     /* 穿甲弹商店也能买到 8 层；卡池最多 5 层，两者叠加不能超过商店写死的总上限 8 */
     if (u.id === 'pierce' && (p.pierce || 0) >= 8) continue;
+    /* 幸运护符商店也能买到 4 层；实际概率到 0.24 后卡池不能再发 */
+    if (u.id === 'luck' && (p.luck || 0) >= u.max * 0.06 - 1e-9) continue;
     if (!noLock && S.set.lockUpg && S.set.lockUpg[u.id]) continue;
     if (u.id === 'heal' && p.hp >= p.hpMax*0.98) continue;
     /* 稀有卡不早期出现：池子脏会挤掉基础强化，前 8 波也很难吃下代价 */
@@ -8783,6 +8840,7 @@ function chooseUpgrade(i){
     if (pk.def.id === 'shock') G.player.shock = Math.min(4, G.player.shock);
     if (pk.def.id === 'aura')  G.player.aura  = Math.min(4, G.player.aura);
     if (pk.def.id === 'pierce') G.player.pierce = Math.min(8, G.player.pierce);
+    if (pk.def.id === 'luck') G.player.luck = Math.min(0.24, G.player.luck);
     G.player.shockR = Math.max(0.5, Math.min(8, Number(G.player.shockR) || 1));
     G.player.auraR = Math.max(0.5, Math.min(8, Number(G.player.auraR) || 1));
     var schKey = pk.def.school;
