@@ -2128,6 +2128,10 @@ function boundTarget(){
 }
 
 function waveStart(){
+  /* 支线结算窗口：updateQuest 在 update 里排在波次递增之前，但最后一击可能发生在
+     本帧更晚的弹道阶段。若恰好卡在换波帧，下一帧 waveStart 先换波、支线直接被判过期，
+     玩家明明打够了也拿不到奖励。这里在换波前补判一次；续局不重放，避免用未恢复的 wtaken 误判。 */
+  if (!G.resuming) updateQuest();
   G.waveHeal = 0;
   /* endModifiers 会把异变清空，先把本波用过的异变名字留下来，给结算图的「崩盘波」追因 */
   G.lastWaveMods = (G.mods && G.mods.length) ? G.mods.map(function(m){ return m.name; }) : [];
@@ -2160,6 +2164,15 @@ function waveStart(){
      这里在换波时清掉旧塔实体，旧塔不再结算奖励。 */
   if (!G.resuming && G.gate){
     var _og = G.gate.e;
+    /* 换波检查在本帧的 updateGate 之前：守关塔如果在上一帧最后一发子弹里被打死，
+       下一帧会先走到这里直接把塔清掉，updateGate 再也没机会发 +2 星核 / +60 金币。
+       清塔前先按死亡状态补发一次，迟到的击杀不能白打。 */
+    if (_og && (_og.dead || _og.hp <= 0)){
+      G.gateDoneWave = G.wave;
+      G.coresBonus += 2;
+      coinAdd(60);
+      toast(EN_LANG ? 'Gate cleared · +2 Cores, +60 gold' : '守关达成 · 星核 +2，金币 +60');
+    }
     if (_og && G.enemies.indexOf(_og) >= 0) G.enemies.splice(G.enemies.indexOf(_og), 1);
     G.gate = null;
     GRID.map = null;
@@ -8981,6 +8994,11 @@ function gameOver(){
   G.state = 'over';
   releaseAwake();
   G.shake = 20;
+  /* 死亡会中断连杀：计时器在 over 状态不再递减，如果复活时原样带回去，
+     死亡瞬间冻结的 comboK / comboT 会变成复活后白送的伤害加成。最高连杀记录保留。 */
+  G.comboK = 0;
+  G.comboT = 0;
+  G.comboBreak = 0;
   var p = G.player;
 
   /* 复活会让这一局继续打，但结算已经把战绩与星核落定；先存一份结算前快照，复活时整体撤回 */
@@ -9030,7 +9048,7 @@ function gameOver(){
       var dv = document.getElementById('overDetail');
       dv.insertBefore(dc, dv.firstChild);
     }
-    dc.textContent = (EN_LANG ? 'Cause · ' : '死因 · ') + (EN_LANG ? dcEN(G.deathCause) : G.deathCause);
+    dc.textContent = (EN_LANG ? 'Cause · ' : '死因 · ') + (EN_LANG ? dcEN(G.deathCause) : dcZH(G.deathCause));
     if (!adv){
       adv = document.createElement('p');
       adv.id = 'overAdv';
@@ -9715,7 +9733,8 @@ function gameOver(){
         var col2 = d3 >= 0.6 ? P.cy : (d3 >= 0.4 ? P.am : P.red);
         segs2 += '<i style="flex:1;min-width:0;height:10px;background:' + col2 + ';opacity:.85"></i>';
       }
-      var cap2 = EN_LANG ? ('Wave 1 → ' + G.wave) : ('第 1 → ' + G.wave + ' 波');
+      var startW = Math.max(1, Math.floor(Number(hh[0].w) || 1));
+      var cap2 = EN_LANG ? ('Wave ' + startW + ' → ' + G.wave) : ('第 ' + startW + ' → ' + G.wave + ' 波');
       if (crashW){
         var cmn = '';
         for (var tc=0; tc<hh.length; tc++){
