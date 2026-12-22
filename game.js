@@ -3172,6 +3172,12 @@ function resumeRun(){
       var rdef2 = null;
       for (var rsp=0; rsp<SHOP_POOL.length; rsp++){ if (SHOP_POOL[rsp].id === rit.id){ rdef2 = SHOP_POOL[rsp]; break; } }
       if (!rdef2) continue;
+      /* 满层商品在旧货架上可能还挂着锁定；续局时不能再恢复成可报价商品，
+         否则「全买」报价会把它算进去，实际 buyAll 却跳过它。锁定也一并清掉。 */
+      if (shopMaxed(rdef2)){
+        if (S.shopLock) delete S.shopLock[rit.id];
+        continue;
+      }
       /* v77：锁定标记必须一起还原。少了它，续局后买锁定商品不会写 shopSoldLk、也不会解锁，
          下一刷同一件又以未售上架，可以无限重复买 */
       reShop.push({def:rdef2, price:cpNum(rit.price, shopPrice(rdef2), 1, 1e6), sold:cpBool(rit.sold,false),
@@ -3188,6 +3194,11 @@ function resumeRun(){
       G.state = 'shop';
       showScreen('scrShop');
       try{ renderShop(); }catch(e){}
+    } else if (G._resumeShop){
+      /* 存档里的商品刚好全部满层/失效：waveStart 因 _resumeShop 跳过了本波刷怪，
+         这里必须补回来，否则续局会停在一个空场景。 */
+      G._resumeShop = false;
+      try{ spawnWaveContent(); waveExtras(); }catch(e){}
     }
   }
   G._resumeShop = false;
@@ -3809,7 +3820,12 @@ function rollShop(keepLocks){
     /* 锁定上限 3 件：再多的锁会把商店撑成 10 行长列表，键盘 1-3 也买不到后面几件 */
     if (locked.length >= 3) break;
     var it3 = SHOP_POOL[lk3];
-    if (shopMaxed(it3)) continue;
+    if (shopMaxed(it3)){
+      /* 已满层的商品不会再上架，但旧锁定还挂在 S.shopLock 里会永久占掉 1/3 锁位，
+         玩家在界面上连解锁入口都看不到；这里顺手把失效锁清掉。 */
+      if (keepLocks && locks[it3.id]) delete locks[it3.id];
+      continue;
+    }
     if (keepLocks && locks[it3.id]){
       /* 已买过的锁定商品刷新后不能"复活"重新上架：那等于同一件无限重复购买 */
       locked.push({def:it3, sold:!!(G && G.shopSoldLk && G.shopSoldLk[it3.id]), locked:true, price:shopPrice(it3)});
