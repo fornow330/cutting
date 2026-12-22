@@ -3964,10 +3964,12 @@ function renderShop(){
   for (var oq=0; oq<ordr.length; oq++){
     var i = ordr[oq];
     var s2 = shopItems[i], d = s2.def;
-    var isLk = !!(S.shopLock && S.shopLock[d.id]);
     /* 满层商品即使还没打上 sold（旧续局/异常商品）也不能再显示成可购买，
        否则玩家点下去只会收到“已满层”，行内价格与全买按钮的口径也不一致。 */
     var isMaxed2 = shopMaxed(d);
+    /* 某件商品在本次店里刚被买到满层时，旧锁定会变成永远无法解锁的死锁 */
+    if (isMaxed2 && S.shopLock && S.shopLock[d.id]) delete S.shopLock[d.id];
+    var isLk = !!(S.shopLock && S.shopLock[d.id]);
     var can = coinNow() >= s2.price && !s2.sold && !isMaxed2;
     var extra = s2.price - (d.base || 0);
     var pct2 = Math.round(extra / (d.base || 1) * 100);
@@ -4160,7 +4162,12 @@ function recordShopLevel(def){
 function buyShopItem(i){
   var s2 = shopItems[i];
   if (!s2 || s2.sold) return;
-  if (shopMaxed(s2.def)){ toast(EN_LANG ? 'Already maxed' : '已满层'); renderShop(); return; }
+  if (shopMaxed(s2.def)){
+    if (S.shopLock) delete S.shopLock[s2.def.id];
+    toast(EN_LANG ? 'Already maxed' : '已满层');
+    renderShop();
+    return;
+  }
   if (coinNow() < s2.price){ toast(EN_LANG ? 'Not enough Gold' : '金币不足'); return; }
   G.coins -= s2.price;
   s2.sold = true;
@@ -8991,7 +8998,8 @@ function settleRun(){
   /* 地狱档本周目首通奖励 */
   var cyc0 = S.set.cycle || 1;
   G.hellBonus = 0;
-  if (G.diff && G.diff.key === 'inferno' && G.wave >= 10 && (S.set.hellClear || 0) < cyc0){
+  /* 每日挑战是固定种子的独立榜：不能顺手把主线本周目的地狱首通标记花掉/记走 */
+  if (!G.daily && G.diff && G.diff.key === 'inferno' && G.wave >= 10 && (S.set.hellClear || 0) < cyc0){
     S.set.hellClear = cyc0;
     G.hellBonus = 300 + 150 * (cyc0 - 1);
     core += G.hellBonus;
@@ -11582,6 +11590,13 @@ document.getElementById('shopList').addEventListener('click', function(ev){
       var ri5 = parseInt(r2.getAttribute('data-shoprow'), 10);
       var it5 = (shopItems[ri5] && !isNaN(ri5)) ? shopItems[ri5] : null;
       if (it5 && it5.sold){ toast(EN_LANG ? 'Already bought · nothing to lock' : '已购 · 无需锁定'); try{ ev.preventDefault(); }catch(e){} return; }
+      if (it5 && shopMaxed(it5.def)){
+        if (S.shopLock) delete S.shopLock[lid];
+        try{ saveNow(); }catch(e){} try{ saveCheckpoint(); }catch(e){}
+        renderShop();
+        toast(EN_LANG ? 'Already maxed · no lock needed' : '已满层 · 无需锁定');
+        try{ ev.preventDefault(); }catch(e){} return;
+      }
       S.shopLock = S.shopLock || {};
       if (S.shopLock[lid]) delete S.shopLock[lid];
       else {
@@ -11631,6 +11646,11 @@ bind('btnShopLock', function(){
   for (var i=0; i<shopItems.length; i++){
     var d = shopItems[i].def;
     if (shopItems[i].sold){ soldN++; continue; }
+    /* 已满层商品不会再上架，锁它只会白占 1/3 锁位；顺手把旧锁定清掉 */
+    if (shopMaxed(d)){
+      if (S.shopLock) delete S.shopLock[d.id];
+      soldN++; continue;
+    }
     if (S.shopLock && S.shopLock[d.id]) pageLocked++;
     else anyUnlocked = true;
   }
@@ -11652,6 +11672,7 @@ bind('btnShopLock', function(){
   for (var j=0; j<shopItems.length; j++){
     var dj = shopItems[j].def;
     if (shopItems[j].sold){ delete S.shopLock[dj.id]; G.shopSoldLk[dj.id] = 1; continue; }
+    if (shopMaxed(dj)){ delete S.shopLock[dj.id]; continue; }
     if (anyUnlocked){
       if (!S.shopLock[dj.id]){
         if (lockN < 3){ S.shopLock[dj.id] = true; lockN++; added++; }
@@ -11662,7 +11683,7 @@ bind('btnShopLock', function(){
   try{ saveNow(); }catch(e){}
   try{ saveCheckpoint(); }catch(e){}
   renderShop();
-  if (soldN >= shopItems.length){ toast(EN_LANG ? 'All sold here · nothing to lock' : '本页已售罄 · 锁无可锁'); return; }
+  if (soldN >= shopItems.length){ toast(EN_LANG ? 'All sold/maxed here · nothing to lock' : '本页已售罄/满层 · 锁无可锁'); return; }
   if (skipped){ toast(EN_LANG ? ('Lock limit 3 · ' + skipped + ' skipped') : ('锁定上限 3 件 · 已略过 ' + skipped + ' 件')); return; }
   toast(anyUnlocked ? (EN_LANG ? 'Locked this page' : '已锁定本页商品') : (EN_LANG ? 'Unlocked this page' : '已解锁本页商品'));
 });
