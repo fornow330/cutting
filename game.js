@@ -4116,7 +4116,8 @@ function buyAllShop(maxN){
       var s2 = shopItems[i];
       /* 价格必须现算：本轮每买一件，shopBuys 就 +1，货架上旧 price 是上一轮的快照，
          沿用旧价会让“按住全买”绕过逐件累计涨价，比单买便宜。 */
-      if (s2 && !s2.sold && !shopMaxed(s2.def)) opts.push({p: shopPrice(s2.def), k: 0, it: s2});
+      /* 满血时急救包不会回血，"一键全买"不应先把它买掉再买真正有用的东西 */
+      if (s2 && !s2.sold && !shopMaxed(s2.def) && !(s2.def.id === 'med' && G.player && G.player.hp >= G.player.hpMax * 0.98)) opts.push({p: shopPrice(s2.def), k: 0, it: s2});
     }
     var ns = G.swords || 0;
     if (ns < 3) opts.push({p: 70 + ns*80, k: 1});
@@ -9130,7 +9131,8 @@ function settleRun(){
     else S.dailyHist.unshift({d:G.dailyKey, best:G.wave});
     _dhUndo = null;   /* 清空后已经有新记录，旧快照再恢复会把这次成绩抹掉 */
     if (S.dailyHist.length > 30) S.dailyHist.length = 30;
-    if (core > 0) S.daily.corePaid = true;   /* 首通标记：之后再重打不再给星核 */
+    /* 首通标记按“本日已结算”记，不按收益是否 > 0：0 分首通漏标会让重打继续被当成首通 */
+    S.daily.corePaid = true;
   }
   /* 每日局与「今日战报」同口径不计数：固定种子可以无限重开，任务会被一键刷满 */
   var q = questToday();
