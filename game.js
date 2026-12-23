@@ -2145,7 +2145,11 @@ function waveStart(){
   /* 续局时 cp.mods 已经恢复到 G.mods（尚未结算属性），这里不能清零：
      否则本波刷怪会按“无异变”生成，随后才补异变，首批怪永久少速度/血量/数量加成 */
   if (!G.resuming) endModifiers();
-  if (G.wdmg || G.wtaken){
+  /* 续局会带着本波已经打出的 wdmg/wtaken 重跑一次 waveStart：若这里照常记战史，
+     同一波会先留下一条“续局时的半波”记录，真正打完换波时再记一条完整记录，
+     战史/每波 DPS/崩盘波会出现两个同 wave 条目，统计被重复计入。
+     续局不补记，本波由下一次换波或结算时按完整数据记一次。 */
+  if (!G.resuming && (G.wdmg || G.wtaken)){
     /* 这里尚未执行 G.wave++，G.wave 就是刚打完的波次；以前写 G.wave-1，
        从第 2 波起战史、DPS 走势和崩盘波追因全部少一波。 */
     G.hist.push({w:Math.max(1, G.wave), dps:Math.round((G.wdmg || 0) / G.waveLen), t:Math.round(G.wtaken || 0),
