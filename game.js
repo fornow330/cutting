@@ -10344,13 +10344,18 @@ function startRun(isDaily, dayKey, seed, keepCp){
   /* 从暂停页/结算页按着方向键点“继续/再来一局”时，旧键值会被新局继承 */
   keys = {};
   showScreen(null);
-  toast(isDaily ? (EN_LANG ? 'Daily Challenge · ' + dayKey : '每日挑战 ' + dayKey)
-                : (EN_LANG ? 'Wave 1' : '第 1 波'));
-  for (var sb=0; sb<6; sb++) spawnEnemy('grunt');
-  if (!S.tutorial){
-    hint(EN_LANG ? 'Guide 1/3 · drag to move or use WASD — weapons auto-aim at the nearest target'
-                 : '引导 1/3：拖动屏幕或用 WASD 移动，武器会自动瞄准最近目标', 5600);
+  /* keepCp 的调用只有续局/练习场/练习场重开：它们都不是“新开第 1 波”。
+     原来无条件 toast「第 1 波」/ 引导 1/3，续局会被先闪一条“第 1 波”再报真实波次，
+     练习场也会先报第 1 波，和“20 波起”的提示自相矛盾。 */
+  if (!keepCp){
+    toast(isDaily ? (EN_LANG ? 'Daily Challenge · ' + dayKey : '每日挑战 ' + dayKey)
+                  : (EN_LANG ? 'Wave 1' : '第 1 波'));
+    if (!S.tutorial){
+      hint(EN_LANG ? 'Guide 1/3 · drag to move or use WASD — weapons auto-aim at the nearest target'
+                   : '引导 1/3：拖动屏幕或用 WASD 移动，武器会自动瞄准最近目标', 5600);
+    }
   }
+  for (var sb=0; sb<6; sb++) spawnEnemy('grunt');
 }
 
 function goHome(){
