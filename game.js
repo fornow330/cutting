@@ -3904,7 +3904,10 @@ function shopQuote(coins){
   var list = [];
   for (var qi=0; qi<shopItems.length; qi++){
     var it = shopItems[qi];
-    if (it && !it.sold && !shopMaxed(it.def)) list.push(it.def);
+    /* 与 buyAllShop 的筛选完全一致：满血时急救包不会回血，一键全买会跳过它；
+       报价若仍把它算进"全买 N 件"，就会出现报价比实际多一件、总价也偏高。 */
+    if (it && !it.sold && !shopMaxed(it.def)
+        && !(it.def.id === 'med' && G && G.player && G.player.hp >= G.player.hpMax * 0.98)) list.push(it.def);
   }
   var baseBuys = (G && G.shopBuys) || 0;
   var rolls = (G && G.shopRolls) || 0;
@@ -3929,7 +3932,12 @@ function shopQuote(coins){
     var left = limit, total = 0, count = 0;
     for (var round=0; round<10; round++){
       var opts = [];
-      for (var ii=0; ii<items.length; ii++) opts.push({p:unit(items[ii], buys2, hpNow, hpMaxNow), k:0, i:ii});
+      for (var ii=0; ii<items.length; ii++){
+        /* 模拟过程中的急救包也要按当前模拟血量动态跳过：买了装甲板把血补满后，
+           真实 buyAllShop 下一轮不再买满血急救包，报价不能还继续把它算进去。 */
+        if (items[ii].id === 'med' && hpMaxNow > 0 && hpNow >= hpMaxNow * 0.98) continue;
+        opts.push({p:unit(items[ii], buys2, hpNow, hpMaxNow), k:0, i:ii});
+      }
       if (ns < 3) opts.push({p:70 + ns*80, k:1});
       else if (!dmg && swordsAtOpen >= 3) opts.push({p:220, k:2});
       if (!opts.length) break;
@@ -10075,6 +10083,11 @@ function gameOver(){
       : '本局还有 1 次复活机会：恢复一半生命，清空身边普通怪物并短暂无敌。';
   } else {
     box.classList.add('used');
+    /* 复活按钮已经隐藏/置灰，说明文字不能还写“本局还有 1 次复活机会”：
+       每日挑战本来就不允许复活，已复活/用完的局也要明确告诉玩家次数已耗尽。 */
+    document.getElementById('reviveDesc').textContent = G.daily
+      ? (EN_LANG ? 'Daily runs cannot use emergency revive.' : '每日挑战不能使用紧急复活。')
+      : (EN_LANG ? 'No emergency revives left this run.' : '本局紧急复活次数已用完。');
   }
   showScreen('scrOver');
   /* 想看明细的人每局都要点一次"查看详情"，给个开关直接展开 */
