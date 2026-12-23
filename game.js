@@ -3795,7 +3795,9 @@ var shopOrder = [];   /* 当前显示顺序：renderShop 重排后写回，键�
 
 function openShop(){
   /* 重复调用会把「本波已刷 N 次」清零，等于白送一次低价重刷，也会重复掷异变 */
-  if (!G || G.state === 'shop') return;
+  /* 练习场/已结束的局不该再开补给站：老页面或调试入口直接调 openShop 时，
+     会把 state 改回 shop，结束后还能继续买补给，练习场也会被三格商店打断读数 */
+  if (!G || G.state === 'shop' || G.state === 'over' || G.practice) return;
   shopWave = G.wave;
   G.shopRolls = 0;   /* 刷新加价按"本波"算，进新一波要清零，否则一局内永远封顶 12 */
   /* 已售锁定标记只在本店有效：买过的锁定商品在下一家店重新锁定时，
@@ -4259,7 +4261,9 @@ function closeShop(){
   showScreen(null);
   spawnWaveContent();
   waveExtras();
-  try{ saveCheckpoint(); }catch(e){}
+  /* 关店后立刻落盘：本波怪/首领/悬赏已经生成，再等 120ms 节流写入，
+     玩家在这段时间强杀页面会读回“还停在商店”的旧档，重新进店再刷一遍本波内容 */
+  try{ saveCheckpoint(true,true); }catch(e){}
 }
 
 var LEVEL_CAP = 120;
@@ -10380,8 +10384,9 @@ function togglePause(){
     keys = {};
     renderBuild();
     showScreen('scrPause');
-    /* 暂停是玩家主动离开战斗：立刻落盘，避免崩溃/被系统杀掉后回到更早的存档。 */
-    try{ saveCheckpoint(); }catch(e){}
+    /* 暂停是玩家主动离开战斗：立刻落盘，避免崩溃/被系统杀掉后回到更早的存档。
+       saveCheckpoint() 默认走 120ms 节流，这里必须 force，才是真正的“立刻”。 */
+    try{ saveCheckpoint(true,true); }catch(e){}
   } else if (G.state === 'paused'){
     G.state = 'playing';
     /* 从暂停回来要重新确认屏幕锁：切后台时系统会释放，旧实现不会重新申请 */
