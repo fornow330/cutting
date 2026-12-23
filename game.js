@@ -4615,6 +4615,9 @@ function startPractice(){
   G.training = true;   /* 冻结 waveT：否则 20 波的 waveLen 一到就 waveStart，30 秒后又刷进 3 只小怪 */
   try{ sessionStorage.setItem('gz_practice', '1'); }catch(e){}
   G.cycle = 1;
+  /* 练习场的假人 HP 也会吃当前难度倍率：从菜单带着地狱档进来，假人血量和
+     读数口径就与普通档不同，同一个构筑前后不可比。练习场统一按普通档跑。 */
+  G.diff = DIFF["normal"];
   G.wave = 19;
   waveStart();
   if (G.state === 'shop') closeShop();
@@ -10698,6 +10701,8 @@ function restartRun(){
     G.wave = 19;
     /* 练习场只测输出：继承个人周目会让敌人 HP/移速按周目加成，同一个假人读数前后不可比 */
     G.cycle = 1;
+    /* 与首次进入一致：难度也回普通档，否则地狱档的假人 HP 倍率会污染 DPS 对照 */
+    G.diff = DIFF["normal"];
     waveStart();
     /* 第 20 波开局会先弹波间商店；练习场重开也必须像首次进入一样直接关掉，
        否则画面停在三格补给上，假人还没生成就被商店挡住。 */
@@ -11241,6 +11246,9 @@ screenRoot.addEventListener('click', function(ev){
   if (buy){
     var m = null;
     for (var i=0;i<META.length;i++) if (META[i].id === buy) m = META[i];
+    /* 旧 DOM/被外部脚本改过的 data-buy 可能带一个不存在的 id：metaCost(m,lv)
+       会直接读 m.cost，m 为 null 时整段点击处理抛异常，连按钮都不响应。 */
+    if (!m) return;
     var lv = S.up[buy] || 0;
     var cost = metaCost(m, lv);
     if (lv >= metaCap(m)){ toast(EN_LANG ? 'Max level' : '已满级'); return; }
@@ -11267,7 +11275,12 @@ screenRoot.addEventListener('click', function(ev){
     return;
   }
   var pick = t.getAttribute && t.getAttribute('data-char');
-  if (pick){ S.char = pick; saveNow(); renderChars(); sfx('ui'); return; }
+  if (pick){
+    /* 只接受已经解锁的角色：旧页面/手改 DOM 传进来的锁定角色不能直接写进 S.char，
+       否则 startRun 会拿一个未拥有的角色开局。 */
+    if (!CHARS[pick] || !S.chars[pick]) return;
+    S.char = pick; saveNow(); renderChars(); sfx('ui'); return;
+  }
 
   var sk = t.getAttribute && t.getAttribute('data-skin-choice');
   if (sk){
