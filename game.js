@@ -10119,6 +10119,12 @@ function reviveRun(){
   var p = G.player;
   p.hp = p.hpMax * 0.5;
   p.invul = 3;
+  /* 复活只清近身普通怪，之前已经在飞的敌方子弹和陨石不会消失：
+     3 秒无敌一结束，原来那一轮弹幕正好落到复活点上，等于复活后必死一次。
+     （实测第 11 波被射死，复活时场上还留 15 发弹，4 秒内再次 gameOver。）
+     复活是重新进场，不是继续挨上一轮的子弹，这里把在途伤害一起清掉。 */
+  G.ebullets = [];
+  G.meteors = [];
 
   for (var i=G.enemies.length-1;i>=0;i--){
     var e = G.enemies[i];
