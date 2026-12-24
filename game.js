@@ -17,6 +17,10 @@ if (!ctx){
 }
 var VW = 0, VH = 0, DPR = 1, VZ = 1, VWW = 0, VHH = 0, SAFE_T = 0, SAFE_B = 0, SAFE_L = 0, SAFE_R = 0;
 var AUTOQ = {on:false, lv:0, slow:0, fast:0};
+/* 安全模式：设备级兜底，不跟存档走。连续异常退出后降 DPR/粒子/敌人上限，
+   连续干净局再逐级恢复；正常玩家不会看到。 */
+var SAFEQ = {lv:0, crashes:0, clean:0, last:0};
+var SAFE_KEY = 'gz_safe_v1';
 function autoQOn(){ return !!(S && S.set && S.set.autoQ !== false); }
 var vig = null, bgLayer = null;
 
@@ -25,6 +29,10 @@ var _lastRawDPR = -1;
 function resize(){
   _lastRawDPR = window.devicePixelRatio || 1;
   var dprCap = (typeof S !== 'undefined' && S && S.set && S.set.quality === 'low') ? 1.5 : 2;
+  /* 安全模式先于用户画质设置收口：设备已经异常退出过，先保证能启动 */
+  if (SAFEQ.lv >= 1) dprCap = Math.min(dprCap, 1.5);
+  if (SAFEQ.lv >= 2) dprCap = Math.min(dprCap, 1.2);
+  if (SAFEQ.lv >= 3) dprCap = Math.min(dprCap, 1.0);
   /* 省电模式限了 30fps 但分辨率还是 2x，每帧像素量翻倍；压到 1x 才是真的省 */
   if (typeof S !== 'undefined' && S && S.set && S.set.eco) dprCap = Math.min(dprCap, 1.0);
   if (AUTOQ.lv === 1) dprCap = Math.min(dprCap, 1.3);
@@ -41,7 +49,7 @@ function resize(){
   SAFE_R = Math.min(72, parseFloat(_cs.getPropertyValue('--sar')) || 0);
   /* 低画质/省电：面板不再做实时模糊 */
   try {
-    var lfx = !!(S && S.set && (S.set.quality === 'low' || S.set.eco));
+    var lfx = !!(S && S.set && (S.set.quality === 'low' || S.set.eco || SAFEQ.lv >= 2));
     if (lfx !== !!document.body.classList.contains('lowfx')) document.body.classList.toggle('lowfx', lfx);
   } catch(e){}
   VZ = clamp(1, Math.min(VW, VH) / 520, 2.4);
@@ -543,6 +551,61 @@ var ACH_PROG = {
   k1k:   function(s){ return [(s.best && s.best.kills) || 0, 1000]; },
   allch: function(s){ var c = s.chars || {}, n = 0, t = 0; for (var k in CHARS){ t++; if (c[k]) n++; } return [n, t]; }
 };
+
+/* ================= 安全模式 ================= */
+/* 独立于主存档：主存档损坏/清档时安全模式仍要生效；导入存档也不该把设备级降级状态带走。 */
+function safeLoad(){
+  try{
+    var d = JSON.parse(localStorage.getItem(SAFE_KEY) || 'null');
+    if (!d || typeof d !== 'object' || Array.isArray(d)) return;
+    SAFEQ.lv = Math.max(0, Math.min(3, Math.floor(Number(d.lv) || 0)));
+    SAFEQ.crashes = Math.max(0, Math.min(99, Math.floor(Number(d.crashes) || 0)));
+    SAFEQ.clean = Math.max(0, Math.min(99, Math.floor(Number(d.clean) || 0)));
+    SAFEQ.last = Math.max(0, Number(d.last) || 0);
+  }catch(e){}
+}
+function safeWrite(){
+  try{
+    SAFEQ.last = Date.now();
+    localStorage.setItem(SAFE_KEY, JSON.stringify({lv:SAFEQ.lv, crashes:SAFEQ.crashes, clean:SAFEQ.clean, last:SAFEQ.last}));
+  }catch(e){}
+}
+function safeCrash(why){
+  /* 同一次页面只记一次：一个异常常会连带触发多个 error/unhandledrejection */
+  if (window.__safeCrashed) return;
+  window.__safeCrashed = 1;
+  SAFEQ.crashes++;
+  SAFEQ.clean = 0;
+  var lv = 1;
+  if (SAFEQ.crashes >= 3) lv = 2;
+  if (SAFEQ.crashes >= 5) lv = 3;
+  SAFEQ.lv = Math.max(SAFEQ.lv, lv);
+  safeWrite();
+  try{ if (window.console && console.warn) console.warn('safe mode', why || '', SAFEQ); }catch(e){}
+}
+function safeCleanRun(){
+  if (!G || G.practice || G.time < 60 || G.wave < 5) return;
+  SAFEQ.clean++;
+  var need = 3 + SAFEQ.lv * 2;
+  if (SAFEQ.lv > 0 && SAFEQ.clean >= need){
+    SAFEQ.lv--;
+    SAFEQ.clean = 0;
+    if (SAFEQ.lv === 0) SAFEQ.crashes = 0;
+    safeWrite();
+    try{ resize(); }catch(e){}
+    try{ toast(EN_LANG ? ('Safe mode recovered · level ' + SAFEQ.lv) : ('安全模式已恢复 · 等级 ' + SAFEQ.lv)); }catch(e){}
+  } else {
+    safeWrite();
+  }
+}
+function safeBootNote(){
+  if (!SAFEQ.lv) return;
+  try{
+    toast(EN_LANG
+      ? ('Safe mode L' + SAFEQ.lv + ' · previous run ended abnormally; effects reduced. Clean runs restore it.')
+      : ('安全模式 L' + SAFEQ.lv + ' · 上次异常退出，已自动降低画质与敌人量；连续正常结算会逐级恢复。'));
+  }catch(e){}
+}
 
 /* ================= 存档 ================= */
 var SAVE_KEY = 'gz_survivor_v2';
@@ -1437,6 +1500,11 @@ function newGame(){
     training:false, practice:false, daily:false, escortT:0, meteorT2:0, comboBest:0,
     bountyRef:null, bountyDone:0, expOver:0, bountyWave:0, bountyPending:0, gatePending:0,
     bossWaveDone:0, questWave:0, gateDoneWave:0,
+    bossThin:0,
+    /* 动态压力导演：只在第 6 波后、非每日/练习/训练时生效。
+       harm=近几秒每秒掉血比例，reach=普通怪最近死亡点离屏幕边缘的归一化距离。
+       不写进续局点：它只是难度手感，不应该让刷新变成“重置难度”。 */
+    ten:{lv:0, harm:0, reach:0.35, lastHp:p.hp, lastKill:0, active:false},
     shopDoneWave:0, shopSoldLk:{}
   };
 }
@@ -1453,10 +1521,82 @@ function modHpMul(){
 function enemyCap(){
   var c = CFG.maxEnemies;
   if (VW < 640) c = Math.min(c, 200);
+  /* 安全模式是设备级兜底：连续异常退出后先保命，不追求满屏 */
+  if (SAFEQ.lv >= 1) c = Math.min(c, 180);
+  if (SAFEQ.lv >= 2) c = Math.min(c, 150);
+  if (SAFEQ.lv >= 3) c = Math.min(c, 120);
   if (AUTOQ.lv >= 1) c = Math.min(c, 220);
   if (AUTOQ.lv >= 2) c = Math.min(c, 160);
   if (AUTOQ.lv >= 3) c = Math.min(c, 120);
   return c;
+}
+
+/* ================= 动态压力导演 =================
+   目标不是“难度自适应到玩家永远不死”，而是只修正两端的体验：
+   玩家在屏幕边缘无伤清怪 → 小幅加压；玩家持续掉血/低血 → 小幅减压。
+   数量上限不动，优先动刷新间隔、出生距离、移速和精英率，避免帧率被数量拖垮。
+   所有倍率都限制在 ±20% 以内，且只在中后期生效，避免开局节奏忽快忽慢。 */
+function tenOn(){
+  return !!(G && !G.daily && !G.practice && !G.training && G.wave >= 6 && G.time >= 90);
+}
+function tenLoot(){
+  if (!tenOn()) return 1;
+  var lv = G.ten.lv || 0;
+  /* 刷得越多，单只掉落越少；刷得少，单只补回来。保持整波收益大致不变。 */
+  return 1 / (1 + 0.18*Math.max(0,lv) - 0.12*Math.min(0,lv));
+}
+function tenRateK(){
+  if (!tenOn()) return 1;
+  return Math.max(0.82, Math.min(1.20, 1 + 0.20*(G.ten.lv || 0)));
+}
+function tenNearK(){
+  if (!tenOn()) return 1;
+  return 1 - 0.35*Math.max(0, G.ten.lv || 0);
+}
+function tenSpeedK(){
+  if (!tenOn()) return 1;
+  return Math.max(0.94, Math.min(1.06, 1 + 0.06*(G.ten.lv || 0)));
+}
+function tenEliteK(){
+  if (!tenOn()) return 0;
+  return 0.06*(G.ten.lv || 0);
+}
+function tenKill(e){
+  if (!G || !G.ten || !e || e.boss || e.gate || e.mini || e.bounty || G.training) return;
+  /* 普通怪死得越靠屏幕边缘，说明玩家清场越轻松；死在脚边则说明压力已经贴上脸 */
+  var dx = Math.abs(e.x - G.player.x) / Math.max(1, VWW*0.5);
+  var dy = Math.abs(e.y - G.player.y) / Math.max(1, VHH*0.5);
+  var edge = Math.max(dx, dy);
+  G.ten.reach = G.ten.reach*0.92 + Math.max(0, Math.min(1.2, edge))*0.08;
+  G.ten.lastKill = G.time;
+}
+function tenTick(dt, p){
+  if (!G || !G.ten || !p) return;
+  var t = G.ten;
+  var active = tenOn();
+  t.active = active;
+  if (active){
+    var loss = Math.max(0, t.lastHp - p.hp) / Math.max(1, p.hpMax);
+    var lossRate = loss / Math.max(0.001, dt);
+    /* 7 秒滑动平均：一次贴身碰撞不该立刻把整波难度打下去 */
+    t.harm += (lossRate - t.harm) * Math.min(1, dt/7);
+    if (G.time - (t.lastKill || 0) > 8){
+      t.reach += (0.35 - t.reach) * Math.min(1, dt/6);
+    }
+    var edge = Math.max(0, Math.min(1, (t.reach - 0.45) / 0.40));
+    var hurt = Math.max(0, Math.min(1, t.harm / 0.012));   /* 每秒掉 1.2% 血 = 最大减压 */
+    var low = (p.hp < p.hpMax*0.35) ? 1 : 0;
+    var want = edge*0.85 - hurt*1.0 - low*0.35;
+    want = Math.max(-1, Math.min(1, want));
+    /* 第 6 波开始，到第 20 波才允许满幅度；避免开局几波被导演推着走 */
+    var ceil = Math.max(0, Math.min(1, (G.wave - 6) / 14));
+    t.lv += (want*ceil - t.lv) * Math.min(1, dt/6);
+  } else {
+    t.lv += (0 - t.lv) * Math.min(1, dt/6);
+    t.harm = 0;
+  }
+  t.lv = Math.max(-1, Math.min(1, t.lv));
+  t.lastHp = p.hp;
 }
 function spawnEnemy(type, atX, atY){
   if (G.enemies.length >= enemyCap()) return null;
@@ -1464,8 +1604,11 @@ function spawnEnemy(type, atX, atY){
   var ang = rnd(0, Math.PI*2);
   if (p.mvx*p.mvx + p.mvy*p.mvy > 0.02) ang = Math.atan2(p.mvy, p.mvx) + rnd(-1.15, 1.15);
   var ca = Math.cos(ang), sa = Math.sin(ang);
-  var rad = Math.min(920, Math.max((VWW/2 + rnd(60,140)) / Math.max(1e-3, Math.abs(ca)),
-                                   (VHH/2 + rnd(60,140)) / Math.max(1e-3, Math.abs(sa))));
+  /* 压力导演只把出生点从屏幕外 60~140 收到 39~91（仍保证在屏幕外），
+     不做“怪直接贴脸生成”，否则会变成无法反应的偷袭 */
+  var nearK = tenNearK();
+  var rad = Math.min(920, Math.max((VWW/2 + rnd(60,140)*nearK) / Math.max(1e-3, Math.abs(ca)),
+                                   (VHH/2 + rnd(60,140)*nearK) / Math.max(1e-3, Math.abs(sa))));
   var wN = Math.max(0, G.wave - 20);
   var lvK = Math.min(2.0, 1 + 0.022 * Math.max(0, (p.level || 1) - 1));
   var k = (1 + 0.07*(G.wave-1)) * Math.sqrt(G.diff.hpMul)
@@ -1476,7 +1619,7 @@ function spawnEnemy(type, atX, atY){
   /* 速度拆成“基础”和“本波加成”两部分：swift/守关狂暴只持续本波，
      换波时要能还原，不能让上一波的加速永久烘进存活怪身上 */
   var spdBase = t.spd*(1 + 0.017*(G.wave-1))*(1 + 0.08*Math.max(0,(G.cycle||1)-1))*(G.wave <= 3 ? 0.85 : 1);
-  var spdMod = (MODF.swift ? 1.35 : 1)*(G.enrageW === G.wave ? 1.3 : 1);
+  var spdMod = (MODF.swift ? 1.35 : 1)*(G.enrageW === G.wave ? 1.3 : 1)*tenSpeedK();
   var e = {
     type:type,
     x: atX !== undefined ? atX : p.x + Math.cos(ang)*rad,
@@ -1532,6 +1675,8 @@ function spawnBoss(){
   var k = (1 + 0.34*(G.wave-5)) * G.diff.hpMul * 2.4
         * (1 + 0.12*Math.max(0, (G.cycle||1)-1));
   G.bossWarn = {t:3.0, def:b, ang:ang, rad:rad, k:k};
+  /* 预警 3 秒 + 落地后 9 秒：首领波开场减杂兵，读完招再恢复正常密度 */
+  G.bossThin = 12;
   sfx('boss');
   return null;
 }
@@ -1592,6 +1737,7 @@ function updateGuard(dt){
 function spawnBossNow(w){
   var b = w.def, p = G.player;
   G.bossWarn = null;
+  G.bossThin = Math.max(G.bossThin || 0, 10);
   var e = {
     type:'boss',
     x: p.x + Math.cos(w.ang)*w.rad,
@@ -1601,6 +1747,7 @@ function spawnBossNow(w){
     dmg: b.dmg * (1 + 0.035*Math.max(0, G.wave-5)), col: b.col, xp:20,
     rot:0, tcd:0, timer:1.2, hurt:0, dead:false,
     boss:true, shoot:true, bossDef:b, dashT:0, dashVX:0, dashVY:0,
+    dashWind:0, dashAX:0, dashAY:0,
     phase:1, haste:1, introT:0.6
   };
   if (modOn('bossrage')){ e.dmg *= 1.25; e.haste = (e.haste || 1) * 0.8; }
@@ -1679,6 +1826,9 @@ function nearestEnemyCore(x,y,range){
 
 function burst(x,y,col,size,count){
   if (S.set.quality === 'low') count = Math.ceil(count*0.5);
+  if (SAFEQ.lv === 1) count = Math.ceil(count*0.72);
+  if (SAFEQ.lv === 2) count = Math.ceil(count*0.45);
+  if (SAFEQ.lv >= 3) count = Math.ceil(count*0.22);
   if (AUTOQ.lv === 1) count = Math.ceil(count*0.55);
   if (AUTOQ.lv === 2) count = Math.ceil(count*0.25);
   if (AUTOQ.lv >= 3) count = Math.ceil(count*0.12);
@@ -1720,6 +1870,9 @@ function addDmg(x,y,v,big,ent){
   /* 飘字每帧每条一次 fillText，是文字渲染里最贵的一类；
      上限从 48 收到 30，卡顿时更狠，视觉上也更清爽 */
   var dmgCap = 30;
+  if (SAFEQ.lv >= 1) dmgCap = Math.min(dmgCap, 22);
+  if (SAFEQ.lv >= 2) dmgCap = Math.min(dmgCap, 14);
+  if (SAFEQ.lv >= 3) dmgCap = Math.min(dmgCap, 8);
   /* 满级之后经验已经折成金币，伤害数字只是背景噪声：30 条同时飞会糊住一半屏幕，
      而且每条都是一次 fillText。收到 12 条，既省字渲染也不挡视线 */
   if (G && G.player && G.player.level >= LEVEL_CAP) dmgCap = 12;
@@ -1917,13 +2070,14 @@ function killEnemy(e){
   if (e.training){ e.hp = e.hpMax; return; }
   e.dead = true;
   G.kills++;
+  tenKill(e);
   /* 图鉴战绩：按怪种累计击杀数。每日是固定种子可以无限重开、练习场是无限假人，
      这两个模式往里灌数等于图鉴与「收集进度」可以刷 */
   if (!e.boss && !e.gate && !e.mini && e.type && !G.daily && !G.practice){
     S.monKills = S.monKills || {};
     S.monKills[e.type] = (S.monKills[e.type] || 0) + 1;
   }
-  var cm = COINMUL;   /* 赏金倍率已预先算好，见 refreshModFlags */
+  var cm = COINMUL * ((e.boss || e.gate || e.mini || e.bounty) ? 1 : tenLoot());
   if (e.bounty){
     G.bountyDone = (G.bountyDone || 0) + 1;
     G.bountyRef = null;
@@ -1981,6 +2135,7 @@ function killEnemy(e){
       /* 必须等“有没有其他首领”判断完再标记本波首领完成；提前标记会让
          多首领同场时存活首领在续局里丢失，waveStart 直接跳成普通波。 */
       if (!G.bossWarn && !G.boss) G.bossWaveDone = G.wave;
+      if (!G.bossWarn) G.bossThin = 0;
     }
     G.shake = 18;
     if (e.bossDef && e.bossDef.key && !G.practice && !G.daily){
@@ -2005,7 +2160,7 @@ function killEnemy(e){
     }
   } else {
     var waveK = 1 + Math.min(2.2, (G.wave - 1) * 0.032);
-    var gv = e.xp * waveK * (MODF.swift ? 1.6 : 1) * (MODF.famine ? 0.6 : 1) * (modOn('greedpact') ? 0.65 : 1);
+    var gv = e.xp * waveK * (MODF.swift ? 1.6 : 1) * (MODF.famine ? 0.6 : 1) * (modOn('greedpact') ? 0.65 : 1) * tenLoot();
     if (G.player.level >= LEVEL_CAP){
       /* 满级后晶体没意义（吃进去也升不了级），直接按 0.1 折成金币，
          既不生成满地吸不完的宝石，也不让收益白白蒸发 */
@@ -2223,6 +2378,7 @@ function waveStart(){
     toast((EN_LANG ? 'Terrain shift · ' : '地貌变化 · ') + THEME[thIdx].name);
   }
   G.waveT = 0;
+  G.bossThin = 0;
   /* 续局会重跑 waveStart；这里再补 6% 等于每刷新一次白回一次血。
      正常换波才回，读档保持存档那一刻的血量。 */
   if (!G.resuming) G.player.hp = Math.min(G.player.hpMax, G.player.hp + G.player.hpMax*0.06);
@@ -2356,6 +2512,7 @@ function saveCheckpoint(persist, force){
         ? saveEnemySnapshot(G.bountyRef) : null,
       bountyWave: (G.bountyRef && !G.bountyRef.dead) ? 0 : (G.bountyWave || 0),
       bountyPending: G.bountyPending || 0, gatePending: G.gatePending || 0, bossWaveDone: G.bossWaveDone || 0, questWave: G.questWave || 0,
+      bossThin: G.bossThin || 0,
       /* 一次性资源/累计价格必须入档，否则读档被刷新：saveUsed 护盾、shopBuys 单局涨价、comboCores 连杀星核、comboBest 最高连杀。 */
       saveUsed: !!G.saveUsed, shopBuys: G.shopBuys || 0, shopRolls: G.shopRolls || 0,
       comboCores: G.comboCores || 0, comboBest: G.comboBest || 0, waveHeal: G.waveHeal || 0,
@@ -2410,6 +2567,7 @@ function saveCheckpoint(persist, force){
         rot:G.boss.rot, tcd:G.boss.tcd, timer:G.boss.timer, hurt:G.boss.hurt,
         phase:G.boss.phase, haste:G.boss.haste, introT:G.boss.introT,
         dashT:G.boss.dashT, dashVX:G.boss.dashVX, dashVY:G.boss.dashVY,
+        dashWind:G.boss.dashWind || 0, dashAX:G.boss.dashAX || 0, dashAY:G.boss.dashAY || 0,
         baseSpd:G.boss._baseSpd
       } : null,
       /* 旧首领跨波还活着、新首领已经顶上来时，G.boss 只指向新首领；
@@ -2586,6 +2744,7 @@ function resumeRun(){
   G.runTaken = cpNum(cp.tkn, 0, 0);
   G.bountyDone = cpNum(cp.bountyDone, 0, 0, 1e6); G.expOver = cpNum(cp.expOver, 0, 0, 1e9); G.bountyRef = null;
   G.bountyWave = cpNum(cp.bountyWave, 0, 0, 2000); G.bountyPending = cpNum(cp.bountyPending, 0, 0, 2000); G.gatePending = cpNum(cp.gatePending, 0, 0, 2000); G.bossWaveDone = cpNum(cp.bossWaveDone, 0, 0, 2000); G.questWave = cpNum(cp.questWave, 0, 0, 2000);
+  G.bossThin = Math.max(G.bossThin || 0, cpNum(cp.bossThin, 0, 0, 12));
   /* 周目上限必须和 set.cycle 的 1000 一致：继续到 99 会把 100+ 周目的续局
      悄悄降回 99 周目，敌人血量/速度变低，结算页的周目也对不上 */
   G.cycle = cpNum(cp.cycle, 1, 1, 1000);
@@ -2871,7 +3030,8 @@ function resumeRun(){
         dead:false, boss:true, shoot:true, bossDef:rbdef,
         phase:cpNum(cpb.phase, 1, 1, 3), haste:cpNum(cpb.haste, 1, 0.1, 10),
         introT:cpNum(cpb.introT, 0, 0, 10), dashT:cpNum(cpb.dashT, 0, 0, 100),
-        dashVX:cpNum(cpb.dashVX, 0, -1e4, 1e4), dashVY:cpNum(cpb.dashVY, 0, -1e4, 1e4)
+        dashVX:cpNum(cpb.dashVX, 0, -1e4, 1e4), dashVY:cpNum(cpb.dashVY, 0, -1e4, 1e4),
+        dashWind:cpNum(cpb.dashWind, 0, 0, 10), dashAX:cpNum(cpb.dashAX, 0, -1, 1), dashAY:cpNum(cpb.dashAY, 0, -1, 1)
       };
       if (rbe.hp > rbe.hpMax) rbe.hp = rbe.hpMax;
       rbe._baseSpd = cpNum(cpb.baseSpd, rbe.spd, 0, 1000);
@@ -2905,6 +3065,7 @@ function resumeRun(){
       xb.haste = cpNum(xb.haste, 1, 0.1, 10); xb.introT = cpNum(xb.introT, 0, 0, 10);
       xb.dashT = cpNum(xb.dashT, 0, 0, 100); xb.dashVX = cpNum(xb.dashVX, 0, -1e4, 1e4);
       xb.dashVY = cpNum(xb.dashVY, 0, -1e4, 1e4);
+      xb.dashWind = cpNum(xb.dashWind, 0, 0, 10); xb.dashAX = cpNum(xb.dashAX, 0, -1, 1); xb.dashAY = cpNum(xb.dashAY, 0, -1, 1);
       G.enemies.push(xb);
       if (!G.boss){ G.boss = xb; G.bossDef = xb.bossDef; }
     }
@@ -3352,7 +3513,12 @@ function spawnWaveContent(){
   }
   /* 虫群领主：首领波以前直接跳进 spawnBoss/补怪分支，导致“每波额外刷 6 只”在每 5 波失效。
      统一放在分支外，练习场除外。 */
-  if (!G.practice && modOn('swarmlord') && !bossCleared){ for (var sl=0; sl<6; sl++) spawnEnemy('grunt'); }
+  if (!G.practice && modOn('swarmlord') && !bossCleared){
+    /* 首领波已经有主首领与召唤物，虫群领主再塞 6 只会把“减杂兵”抵消掉；
+       预警/落地窗口内只留 2 只，保证变异仍可见但不抢首领戏份。 */
+    var _slN = (G.bossThin > 0) ? 2 : 6;
+    for (var sl=0; sl<_slN; sl++) spawnEnemy('grunt');
+  }
   /* 双生首领以前只写在 else 分支里，首领波永远遇不到这一条异变。
      现在首领波也叠一对，但血量/伤害再砍一档，别让一局同时吃三个首领。
      首领已结算的波不再补双生：否则击杀主首领后反复刷新，每次都能白拿两只精英。 */
@@ -4430,6 +4596,19 @@ function bossAct(e, dt, p){
   var ux = adx/d, uy = ady/d;
   var def = e.bossDef;
 
+  /* 冲锋先摇 0.7 秒并画出地面预警线，再真正位移；冲刺方向在预警开始时就锁定，
+     玩家看到线后可以横移躲开，而不是被无预警冲锋直接撞上。 */
+  if (e.dashWind > 0){
+    e.dashWind -= dt;
+    if (e.dashWind <= 0){
+      e.dashVX = (e.dashAX || ux)*340;
+      e.dashVY = (e.dashAY || uy)*340;
+      e.dashT = 0.42;
+      e.dashWind = 0;
+    }
+    return;
+  }
+
   if (e.dashT > 0){
     e.dashT -= dt;
     e.x += e.dashVX*dt;
@@ -4464,9 +4643,9 @@ function bossAct(e, dt, p){
     }
     burst(e.x, e.y, def.col, 220, 12);
   } else if (def.pattern === 'dash'){
-    e.dashVX = ux*340; e.dashVY = uy*340; e.dashT = 0.42;
-    burst(e.x, e.y, def.col, 260, 14);
-    tone(140, 0.25, 'sawtooth', 0.06);
+    e.dashAX = ux; e.dashAY = uy; e.dashWind = 0.7;
+    burst(e.x, e.y, def.col, 220, 9);
+    tone(150, 0.34, 'sawtooth', 0.05);
   }
 }
 
@@ -4928,13 +5107,19 @@ function updateSpawn(dt){
   G.spawnT -= dt;
   if (G.spawnT <= 0 && G.enemies.length < enemyCap()){
     var areaK = Math.min(1.5, Math.sqrt((VW*VH) / (414*860)));
-    G.spawnT = Math.max(0.045, 0.50 - 0.020*G.wave) / G.diff.rateMul / areaK * rnd(0.8, 1.2);
+    var thin = (G.bossThin || 0) > 0;
+    G.spawnT = Math.max(0.045, 0.50 - 0.020*G.wave) / G.diff.rateMul / areaK / tenRateK() * rnd(0.8, 1.2);
     if (G.wave <= 3) G.spawnT *= 1.15;
     if (modOn('air')) G.spawnT *= 1.9;
     if (modOn('rush')) G.spawnT *= 1.4;
     if (modOn('siege')) G.spawnT *= 0.7;
     if (G.breathe) G.spawnT *= 1.9;
-    if (modOn('elite')){
+    /* 首领落地/预警的前 12 秒，把普通刷怪压到约一半，并停掉额外双刷与精英潮，
+       给玩家留出读首领动作的空间；首领自己的召唤和双生小首领不受影响。 */
+    if (thin) G.spawnT *= 1.8;
+    if (thin){
+      spawnEnemy('grunt');
+    } else if (modOn('elite')){
       var em = spawnEnemy(Math.random() < 0.72 ? 'elite' : 'tank');
       if (em){
         em.elite = true;
@@ -4950,7 +5135,8 @@ function updateSpawn(dt){
       spawnEnemy(type);
       if (G.wave >= 6 && Math.random() < 0.62) spawnEnemy(type);
       if (G.wave >= 12 && Math.random() < 0.30) spawnEnemy(type);
-      if (G.wave >= 6 && Math.random() < 0.1){
+      var eliteP = Math.max(0.04, Math.min(0.16, 0.1 + tenEliteK()));
+      if (G.wave >= 6 && Math.random() < eliteP){
         var el = spawnEnemy('elite');
         if (el){ el.elite = true; el.hp *= 1.8; el.hpMax *= 1.8; }
       }
@@ -4999,6 +5185,8 @@ function update(dt){
   var p = G.player, i, j, e;
   G.time += dt;
   G.waveT += dt;
+  if (G.bossThin > 0) G.bossThin = Math.max(0, G.bossThin - dt);
+  tenTick(dt, p);
   G.ckT = (G.ckT || 0) + dt;
   if (G.ckT > 6){ G.ckT = 0; saveCheckpoint(false); }
   if (p.invul > 0) p.invul -= dt;
@@ -5821,6 +6009,28 @@ function drawEnemy(e){
     paintEnemy(ctx, e, col, eGlow);   /* 尺寸超 512 或首帧绘制失败，退回直接画 */
   }
 
+  /* 冲锋预警：只在这 0.7 秒画一次，不进入每帧烘焙精灵；低画质也保留，
+     因为这是可读性而不是特效。 */
+  if (e.boss && (e.dashWind || 0) > 0){
+    camReset();
+    var _tw = Math.max(0, Math.min(1, e.dashWind / 0.7));
+    var _tp = 1 - _tw;
+    var _tax = e.dashAX || 1, _tay = e.dashAY || 0;
+    ctx.strokeStyle = 'rgba(255,86,56,' + (0.34 + 0.46*_tp).toFixed(3) + ')';
+    ctx.lineWidth = 2 + 3*_tp;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, e.r + 9 + _tp*10, 0, 6.2832);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(e.x + _tax*e.r, e.y + _tay*e.r);
+    ctx.lineTo(e.x + _tax*(e.r + 250), e.y + _tay*(e.r + 250));
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,120,80,' + (0.25 + 0.45*_tp).toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.arc(e.x + _tax*(e.r + 258), e.y + _tay*(e.r + 258), 4 + 3*_tp, 0, 6.2832);
+    ctx.fill();
+  }
+
   /* 精英圈和假人文字要按世界坐标轴对齐（稀有，按需回相机矩阵）；
      血条只记账，循环结束统一合批，省掉每只两次 fillRect 与一次重置矩阵 */
   if (e.elite || e.training){
@@ -5907,6 +6117,9 @@ function drawPlayer(){
 
 var _HFS = Object.create(null), _HFK = -1;
 function drawHud(){
+  /* 主菜单/结算等非战斗界面不画战斗 HUD：以前菜单背后还挂着 Lv1、Wave 1、Pause，
+     玩家会误以为已经开局，甚至以为“属性选择”提前弹出来了。 */
+  if (!G || G.state === 'menu' || G.state === 'over') return;
   var p = G.player;
   /* canvas 每帧重设同一串 font 也有解析成本，drawHud 内同一字体只设一次 */
   var _lf = '';
@@ -7036,6 +7249,10 @@ function showScreen(id){
     var t = document.getElementById(id);
     if (t) t.classList.remove('hide');
   }
+  /* 暂停/倍速悬浮条只属于战斗画面：菜单、暂停、选卡、商店、结算页面都该让开，
+     否则菜单里就能点到“暂停”，看起来像已经开局了。 */
+  var _tools = document.querySelector('.tools');
+  if (_tools) _tools.style.display = id ? 'none' : 'flex';
   /* 角色/基地/战绩/设置/商店都是每次重渲染 innerHTML 出来的中文，启动时那次 localizeDOM 管不到 */
   if (typeof EN_LANG !== 'undefined' && EN_LANG) localizeDOM();
 }
@@ -8641,7 +8858,16 @@ function renderSettings(){
     + (EN ? 'Reset switches, sensitivity and volumes (progress kept)' : '画质/音效/手感开关全部回到出厂值，战绩与基地保留')
     + '</p></div><button class="btn ghost" data-set-reset="1" style="margin:0;padding:8px 12px;font-size:12px">'
     + (EN ? 'Reset' : '恢复') + '</button></div>';
+  var safeRow = SAFEQ.lv
+    ? '<div class="toggle-row" style="margin-top:6px"><div class="info"><h4>'
+      + (EN ? ('Safe Mode L' + SAFEQ.lv) : ('安全模式 L' + SAFEQ.lv)) + '</h4><p>'
+      + (EN ? 'Previous run ended abnormally; DPR, particles and enemy cap are reduced. Clean runs restore it.'
+            : '上次异常退出，已自动降低分辨率、粒子与敌人上限；连续正常结算会自动恢复。')
+      + '</p></div><button class="btn ghost" data-safe-reset="1" style="margin:0;padding:8px 12px;font-size:12px">'
+      + (EN ? 'Turn off' : '关闭') + '</button></div>'
+    : '';
   var gOther = '<details class="setgrp" data-gk="other"' + dop('other') + '><summary>' + (EN?'Others':'其他') + '</summary>'
+    + safeRow
     + setResetRow
     + rowSwitch('autoPause', EN?'Auto Pause':'自动暂停',
         EN ? 'Pause when the window loses focus or goes background' : '切到别的窗口或切后台时自动暂停',
@@ -9365,6 +9591,7 @@ function gameOver(){
     });
   }catch(e){}
   var core = settleRun();
+  try{ safeCleanRun(); }catch(e){}
   /* 死亡结算会改 S.core / 战绩 / S.checkpoint=null，但这里原来一次盘都不落：
      玩家在结算页直接关页或刷新，这一局的星核和纪录就白丢，旧续局点还会留在菜单里。 */
   try{ saveNow(true); }catch(e){}
@@ -11569,6 +11796,14 @@ renderSettings(); renderMenu(); sfx('ui');
     saveNow(); renderSettings(); sfx('ui');
     return;
   }
+  if (t.getAttribute && t.getAttribute('data-safe-reset')){
+    SAFEQ.lv = 0; SAFEQ.crashes = 0; SAFEQ.clean = 0;
+    safeWrite();
+    try{ resize(); }catch(e){}
+    renderSettings();
+    toast(EN_LANG ? 'Safe mode off' : '安全模式已关闭');
+    return;
+  }
   if (t.getAttribute && t.getAttribute('data-qreset')){
     AUTOQ.lv = 0; AUTOQ.on = false; AUTOQ.slow = 0; AUTOQ.fast = 0; AUTOQ.cool = Date.now() + 60000;
     try{ resize(); }catch(e){}
@@ -11920,6 +12155,11 @@ document.getElementById('cards').addEventListener('click', function(ev){
 
 /* ================= 启动 ================= */
 
+safeLoad();
+try{
+  window.addEventListener('error', function(ev){ if (ev && ev.message) safeCrash('error:' + ev.message); });
+  window.addEventListener('unhandledrejection', function(){ safeCrash('unhandledrejection'); });
+}catch(e){}
 applySkin();
 resize();
 /* resize 节流：手机地址栏伸缩会连续触发，重建背景层很贵 */
@@ -11974,6 +12214,7 @@ G = newGame();
 G.state = 'menu';
 renderMenu();
 showScreen('scrMenu');
+setTimeout(safeBootNote, 900);
 var LIVE = false, DAILY_LIVE = false, PRACTICE_LIVE = false;
 try {
   LIVE = sessionStorage.getItem('gz_live') === '1';
