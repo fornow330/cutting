@@ -3362,32 +3362,40 @@ function applySpeedLabel(){
      按钮只显示 ×5、旁边又写“已降速 ×3”会自相矛盾。这里优先显示实际生效值。 */
   if (G && G.slowSp && G.slowSp < base) base = G.slowSp;
   b.textContent = '×' + base;
-  /* 每日挑战锁 ×1：按钮和快捷键都关掉，避免玩家点了没反应还以为卡了 */
-  var lock = !!(G && G.daily);
+  /* 每日挑战/练习场都锁 ×1：练习场的 DPS 是按模拟时间采样的，
+     带着 ×10 进来会把假人伤害放大十倍，和“近 3 秒实测”口径不符 */
+  var lock = !!(G && (G.daily || G.practice));
   b.disabled = lock;
   b.style.opacity = lock ? '0.45' : '';
-  b.title = lock ? (EN_LANG ? 'Daily runs are fixed at ×1 speed' : '每日挑战固定 ×1') : '';
+  b.title = lock ? (EN_LANG
+    ? (G.daily ? 'Daily runs are fixed at ×1 speed' : 'Practice is fixed at ×1 speed')
+    : (G.daily ? '每日挑战固定 ×1' : '练习场固定 ×1')) : '';
 }
 
 function setSpeed(v){
   if (!G) return;
-  if (G.daily && v !== 1){
-    toast(EN_LANG ? 'Daily runs are fixed at ×1 speed' : '每日挑战固定 ×1 倍速');
+  if (G.daily || G.practice){
+    toast(EN_LANG
+      ? (G.daily ? 'Daily runs are fixed at ×1 speed' : 'Practice is fixed at ×1 speed')
+      : (G.daily ? '每日挑战固定 ×1 倍速' : '练习场固定 ×1 倍速'));
     return;
   }
   G.speed = v;
   applySpeedLabel();
-  /* 每日局的回正不该把玩家在设置里选的偏好倍速覆盖成 1，下次普通局还要用 */
-  if (!G.daily){
-    S.set.speed = v;
-    saveNow();
-    toast(EN_LANG ? ('Speed ×' + v) : ('速度 ×' + v));
-  }
+  /* 每日/练习局的回正不该把玩家在设置里选的偏好倍速覆盖成 1，下次普通局还要用 */
+  S.set.speed = v;
+  saveNow();
+  toast(EN_LANG ? ('Speed ×' + v) : ('速度 ×' + v));
 }
 
 function cycleSpeed(dir){
   if (!G) return;
-  if (G.daily){ toast(EN_LANG ? 'Daily runs are fixed at ×1 speed' : '每日挑战固定 ×1 倍速'); return; }
+  if (G.daily || G.practice){
+    toast(EN_LANG
+      ? (G.daily ? 'Daily runs are fixed at ×1 speed' : 'Practice is fixed at ×1 speed')
+      : (G.daily ? '每日挑战固定 ×1 倍速' : '练习场固定 ×1 倍速'));
+    return;
+  }
   var cur = G.speed || 1;
   var idx = 0, bestGap = 1e9;
   for (var i=0;i<SPEEDS.length;i++){
@@ -4689,6 +4697,9 @@ function startPractice(){
   G.enemies = []; G.ebullets = []; G.bullets = []; G.gems = []; G.pickups = [];
   G.practice = true;
   G.training = true;   /* 冻结 waveT：否则 20 波的 waveLen 一到就 waveStart，30 秒后又刷进 3 只小怪 */
+  /* 练习场只测输出，倍速也必须锁 ×1：DPS 采样用的是模拟 dt，
+     ×10 会把同一套构筑的读数放大十倍，和其他局无法对照 */
+  G.speed = 1; G.slowSp = 0; G.slowNote = ''; applySpeedLabel();
   try{ sessionStorage.setItem('gz_practice', '1'); }catch(e){}
   G.cycle = 1;
   /* 练习场的假人 HP 也会吃当前难度倍率：从菜单带着地狱档进来，假人血量和
@@ -10815,6 +10826,8 @@ function restartRun(){
     G.enemies = []; G.ebullets = []; G.bullets = []; G.gems = []; G.pickups = [];
     G.practice = true;
     G.training = true;   /* 与首次进入一致：练习场不推进波次，不再刷真怪 */
+    /* 重开也必须回到 ×1：否则上一局在练习场点过 ×10，重开后 DPS 读数继续放大 */
+    G.speed = 1; G.slowSp = 0; G.slowNote = ''; applySpeedLabel();
     try{ sessionStorage.setItem('gz_practice', '1'); }catch(e){}
     G.wave = 19;
     /* 练习场只测输出：继承个人周目会让敌人 HP/移速按周目加成，同一个假人读数前后不可比 */
