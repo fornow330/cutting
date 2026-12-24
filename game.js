@@ -1736,10 +1736,12 @@ function healPlayer(amt){
   var eff = amt;
   if (used >= cap) eff = amt * 0.25;
   else if (used + amt > cap) eff = (cap - used) + (amt - (cap - used)) * 0.25;
-  G.waveHeal = used + eff;
   var before = p.hp;
   p.hp = Math.min(p.hpMax, p.hp + eff);
-  return p.hp - before;
+  var gain = p.hp - before;
+  /* 只按实际回血量记本波额度：满血/被生命上限截断的部分不该烧掉后续治疗额度 */
+  G.waveHeal = used + gain;
+  return gain;
 }
 
 var BUL_CAP = 240;   /* 射速×弹数×回响最多也就几十颗在飞，超过 240 纯属极端数值，直接封顶 */
@@ -1914,9 +1916,11 @@ function killEnemy(e){
   coinAdd(((e.boss ? 20 : (e.elite ? 6 : ({tank:3, shooter:2}[e.type] || 1))) * cm));
   /* 悬赏的精英加成已在上面 bcCore 里计入，这里跳过，避免同一只怪 +2 星核 */
   if (modOn('elite') && e.elite && !e.bounty) G.coresBonus++;
-  if (modOn('split') && !e.boss && !e.elite && Math.random() < 0.3){
+  if (modOn('split') && !e.boss && !e.elite && !e.gate && Math.random() < 0.3){
     /* 分裂怪不能当场 push：正在 for(enemies)/子弹遍历里，新增会被同一遍历立刻命中且绕过上限。记入队列，帧末 updateSpawn 统一生成。 */
-    (G.splitQ || (G.splitQ = [])).push({x: e.x, y: e.y});
+    var sq = G.splitQ || (G.splitQ = []);
+    /* 队列也设上限：后期一帧死几十只时不能无限堆积；每项带剩余只数，满员时留到下一帧再补 */
+    if (sq.length < 120) sq.push({x: e.x, y: e.y, n: 2});
   }
   burst(e.x, e.y, e.col, e.boss ? 320 : 200, e.boss ? 34 : 9);
   G.comboK = (G.comboK || 0) + 1;
@@ -2177,7 +2181,8 @@ function waveStart(){
       G.gateDoneWave = G.wave;
       G.coresBonus += 2;
       coinAdd(60);
-      toast(EN_LANG ? 'Gate cleared · +2 Cores, +60 gold' : '守关达成 · 星核 +2，金币 +60');
+      toast(EN_LANG ? 'Gate cleared · +2 Cores, +60 gold (kill drops counted separately)'
+                  : '守关达成 · 星核 +2，金币 +60（击杀掉落另计）');
     }
     if (_og && G.enemies.indexOf(_og) >= 0) G.enemies.splice(G.enemies.indexOf(_og), 1);
     G.gate = null;
@@ -2415,8 +2420,8 @@ function saveCheckpoint(persist, force){
       meteors: (G.meteors || []).slice(0, 24).map(function(me){
         return {x:me.x, y:me.y, t:me.t, r:me.r, hit:!!me.hit};
       }),
-      splitQ: (G.splitQ || []).slice(0, 60).map(function(sq){
-        return {x:sq.x, y:sq.y};
+      splitQ: (G.splitQ || []).slice(0, 120).map(function(sq){
+        return {x:sq.x, y:sq.y, n:(typeof sq.n === 'number' ? sq.n : 2)};
       }),
       /* 刷怪/护卫/陨石计时与经验总量也接回：否则刷新后第一只护卫/陨石会提前，
          暂停页的平均经验速率也会从 0 重算。 */
@@ -3138,10 +3143,11 @@ function resumeRun(){
   var cpsq = Array.isArray(cp.splitQ) ? cp.splitQ : null;
   if (cpsq){
     G.splitQ = [];
-    for (var csqi=0; csqi<cpsq.length && csqi<60; csqi++){
+    for (var csqi=0; csqi<cpsq.length && csqi<120; csqi++){
       var sq0 = cpObj(cpsq[csqi]);
       if (!sq0) continue;
-      G.splitQ.push({x:cpNum(sq0.x, G.player.x, -1e5, 1e5), y:cpNum(sq0.y, G.player.y, -1e5, 1e5)});
+      G.splitQ.push({x:cpNum(sq0.x, G.player.x, -1e5, 1e5), y:cpNum(sq0.y, G.player.y, -1e5, 1e5),
+        n:cpNum(sq0.n, 2, 1, 2)});
     }
   }
   G.spawnT = cpNum(cp.spawnT, G.spawnT, 0, 1e4);
@@ -4021,7 +4027,9 @@ function renderShop(){
     /* 某件商品在本次店里刚被买到满层时，旧锁定会变成永远无法解锁的死锁 */
     if (isMaxed2 && S.shopLock && S.shopLock[d.id]) delete S.shopLock[d.id];
     var isLk = !!(S.shopLock && S.shopLock[d.id]);
-    var can = coinNow() >= s2.price && !s2.sold && !isMaxed2;
+    /* 满血急救包与一键全买/报价一样视为不可买，按钮直接写“满血”而不是价格 */
+    var medFull = d.id === 'med' && G.player && G.player.hp >= G.player.hpMax * 0.98;
+    var can = coinNow() >= s2.price && !s2.sold && !isMaxed2 && !medFull;
     var extra = s2.price - (d.base || 0);
     var pct2 = Math.round(extra / (d.base || 1) * 100);
     var priceNote = d.base
@@ -4040,6 +4048,7 @@ function renderShop(){
       + (isLk ? '🔒' : '🔓') + '</button>'
       + (s2.sold ? ('<button class="buy" disabled>' + (EN_LANG ? 'Owned ✓' : '已购 ✓') + '</button>')
                  : isMaxed2 ? ('<button class="buy" disabled>' + (EN_LANG ? 'Maxed' : '已满层') + '</button>')
+                 : medFull ? ('<button class="buy" disabled>' + (EN_LANG ? 'Full HP' : '满血') + '</button>')
                  : '<button class="buy" data-shop="' + i + '"' + (can ? '' : ' disabled') + '>' + fmt(s2.price)
                    + (can ? '' : '<span style="display:block;font-size:9px;line-height:1.1;opacity:.65;font-weight:400">'
                      + (EN_LANG ? (fmt(s2.price - coinNow()) + ' short') : ('还差 ' + fmt(s2.price - coinNow()))) + '</span>')
@@ -4102,7 +4111,10 @@ function renderShop(){
     var cnt2 = 0, minP = Infinity;
     for (var bi2=0; bi2<shopItems.length; bi2++){
       var it2 = shopItems[bi2];
-      if (it2 && !it2.sold && !shopMaxed(it2.def)){ cnt2++; if (it2.price < minP) minP = it2.price; }
+      if (it2 && !it2.sold && !shopMaxed(it2.def)
+          && !(it2.def.id === 'med' && G.player && G.player.hp >= G.player.hpMax * 0.98)){
+        cnt2++; if (it2.price < minP) minP = it2.price;
+      }
     }
     var ns2 = G.swords || 0;
     /* 飞剑是一次一把地卖，按钮却按“一个商品位”只加 1：0/3 时写“共 1 项”，
@@ -4212,8 +4224,15 @@ function recordShopLevel(def){
 }
 
 function buyShopItem(i){
+  /* 关店后残留的点击/连点不能再扣钱加属性 */
+  if (!G || G.state !== 'shop') return;
   var s2 = shopItems[i];
   if (!s2 || s2.sold) return;
+  /* 满血时急救包不会回血，单买不能让玩家花金币买空气；与一键全买、报价口径一致 */
+  if (s2.def.id === 'med' && G.player && G.player.hp >= G.player.hpMax * 0.98){
+    toast(EN_LANG ? 'Full HP — First Aid Kit would not heal' : '满血 · 急救包不会回血');
+    return;
+  }
   if (shopMaxed(s2.def)){
     if (S.shopLock) delete S.shopLock[s2.def.id];
     toast(EN_LANG ? 'Already maxed' : '已满层');
@@ -4531,7 +4550,8 @@ function updateGate(dt){
     if (g.e && G.enemies.indexOf(g.e) >= 0) G.enemies.splice(G.enemies.indexOf(g.e), 1);
     GRID.map = null;
     G.gate = null; G.gateDoneWave = G.wave; G.coresBonus += 2; coinAdd(60);
-    toast(EN_LANG ? 'Gate cleared · +2 Cores, +60 gold' : '守关达成 · 星核 +2，金币 +60');
+    toast(EN_LANG ? 'Gate cleared · +2 Cores, +60 gold (kill drops counted separately)'
+                  : '守关达成 · 星核 +2，金币 +60（击杀掉落另计）');
     try{ saveCheckpoint(); }catch(e){}
     return;
   }
@@ -4654,6 +4674,9 @@ function updateEnemies(dt){
     e = G.enemies[i];
     if (e.dead) continue;
     if (e.hurt > 0) e.hurt -= dt;
+    /* 接触伤害冷却必须按真实时间递减：以前只在“正贴着玩家/护卫”时减，
+       被击退或绕开一段时间后再贴回来，冷却还停在旧值，第一次接触要白等一秒 */
+    if (e.tcd > 0) e.tcd -= dt;
     e.rot += dt * (e.boss ? 0.6 : 1.6);
 
     var ax = p.x-e.x, ay = p.y-e.y;
@@ -4706,7 +4729,6 @@ function updateEnemies(dt){
 
     /* 贴身伤害 */
     if (G.guard && dist2(G.guard.x,G.guard.y,e.x,e.y) < (e.r+G.guard.r+16)*(e.r+G.guard.r+16)){
-      e.tcd -= dt;
       if (e.tcd <= 0){
         e.tcd = e.boss ? 1.1 : 1.0;
         var gg = G.guard;
@@ -4716,7 +4738,6 @@ function updateEnemies(dt){
       continue;
     }
     if (dist2(p.x,p.y,e.x,e.y) < (e.r+p.r)*(e.r+p.r)){
-      e.tcd -= dt;
       if (e.tcd <= 0){
         e.tcd = e.boss ? 1.1 : 1.0;
         burst(p.x, p.y, P.red, 110, 6);
@@ -4800,7 +4821,11 @@ function updateBullets(dt){
       }
     }
     if (gone || Math.abs(b.x-G.cam.x) > VW*0.9 || Math.abs(b.y-G.cam.y) > VH*0.9){
-      G.bullets.splice(i,1);
+      /* 倒序遍历时用“末尾补位 + pop”代替 splice：splice 要把后面元素整体前移，
+         后期 200+ 子弹一帧掉十几颗时纯属白搬 */
+      var lastB = G.bullets.length - 1;
+      if (i !== lastB) G.bullets[i] = G.bullets[lastB];
+      G.bullets.length = lastB;
     }
   }
 
@@ -4815,13 +4840,21 @@ function updateSpawn(dt){
   if (G.splitQ && G.splitQ.length){
     var capS = enemyCap(), q = G.splitQ;
     G.splitQ = [];
+    var pending = [];
     for (var qi=0; qi<q.length; qi++){
-      for (var qs=0; qs<2 && G.enemies.length < capS; qs++){
+      if (!q[qi]) continue;
+      /* 满员时以前直接清空队列：分裂异变在高波几乎等于失效。
+         改成记住剩余只数，等这一帧尸体清理腾出上限后下一帧继续补 */
+      var left = (typeof q[qi].n === 'number' && q[qi].n > 0) ? Math.min(2, q[qi].n) : 2;
+      for (var qs=0; qs<2 && left>0 && G.enemies.length < capS; qs++){
         var sm = spawnEnemy('swarm', q[qi].x+rnd(-16,16), q[qi].y+rnd(-16,16));
         if (!sm) break;
         sm.hp = sm.hpMax = Math.max(3, sm.hp*0.7);
+        left--;
       }
+      if (left > 0) pending.push({x:q[qi].x, y:q[qi].y, n:left});
     }
+    if (pending.length) G.splitQ = pending.slice(0, 120);
   }
   /* 上一波满员没挤进来的悬赏，空出位置就立刻补上 */
   /* 悬赏因满员挂起后不绑死某一波：刷新后按存档恢复，只要场上有位就补刷 */
@@ -4911,11 +4944,21 @@ function update(dt){
   /* 补给波在 waveStart 里直接 openShop 并把 state 切到 shop；不在这里收口，
      这一帧还会继续跑移动、开火和碰撞，玩家在商店界面背后仍可能被怪撞掉血 */
   if (G.state !== 'playing') return;
-  updateSwords(dt); updateGate(dt); updateQuest(); updateCycleRules(dt);
-  /* 飞剑/守关/支线都可能触发升级选卡；选卡后不能再跑位移、开火和刷怪 */
+  /* 飞剑/守关/支线/周目事件都可能触发升级选卡；每一步后都要停，
+     否则选卡界面背后还会走完守关计时和支线结算 */
+  updateSwords(dt);
+  if (G.state !== 'playing') return;
+  updateGate(dt);
+  if (G.state !== 'playing') return;
+  updateQuest();
+  if (G.state !== 'playing') return;
+  updateCycleRules(dt);
   if (G.state !== 'playing') return;
   G.dpsW = (G.dpsW || 0) + dt;
-  if (G.dpsW > 0.4){
+  /* 练习场文案承诺“底部显示近 3 秒实测 DPS”，采样窗口就必须是 3 秒；
+     普通局保持 0.4 秒的瞬时读数，HUD 走面板估算 */
+  var dpsWin = G.practice ? 3.0 : 0.4;
+  if (G.dpsW > dpsWin){
     G.dpsShow = Math.max(0, ((G.wdmg||0) - (G.dpsPrev||0)) / G.dpsW);
     G.dpsPrev = G.wdmg||0; G.dpsW = 0;
     if (G.dpsShow > (G.dpsPeak || 0)) G.dpsPeak = G.dpsShow;
@@ -5904,19 +5947,18 @@ function drawHud(){
   if (bossOn) prog = Math.max(0, Math.min(1, G.boss.hp / G.boss.hpMax));
   ctx.fillStyle = 'rgba(0,0,0,0.34)';
   ctx.fillRect(pillX, pillY, pillW, pillH);
-  /* Boss 血条进二阶段（≤50%）直接转红，并在半血处留刻度 */
-  var bossPhase2 = bossOn && G.boss.hp / G.boss.hpMax <= 0.5;
+  /* 二阶段阈值是 40%，血条转红也跟着真实阶段走，别再按 50% 提前变红 */
+  var bossPhase2 = bossOn && G.boss.hp / G.boss.hpMax <= 0.40;
   ctx.fillStyle = bossOn
     ? (bossPhase2 ? 'rgba(196,64,52,0.72)' : 'rgba(224,110,96,0.42)')
     : P.rgba(P.cyRGB, 0.24);
   ctx.fillRect(pillX, pillY, pillW*prog, pillH);
   if (bossOn){
-    /* 阶段阈值刻度：半血转阶段是硬规则，25/75 也标出来方便预判输出节奏 */
     /* 阶段阈值是 40% 与 15%（代码里 ratio<=0.4 → 二阶段，<=0.15 → 狂暴），
-       刻度就画在真实阈值上，别画在 25/50/75 那种"看着整齐"的位置 */
+       刻度必须从左边按血量比例画；以前用 1-ratio 画在 60%/85%，和底部首领血条对不上 */
     var ths = [[0.40, '#e0796a'], [0.15, '#ff9c3d']];
     for (var tk2=0; tk2<ths.length; tk2++){
-      var tx2 = pillX + pillW * (1 - ths[tk2][0]);
+      var tx2 = pillX + pillW * ths[tk2][0];
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
       ctx.fillRect(tx2 - 1, pillY, 2, pillH);
       ctx.fillStyle = ths[tk2][1];
@@ -5962,11 +6004,14 @@ function drawHud(){
     /* DPS/减伤/暴击只在升级或换装时变，没必要 60fps 重算 + 重拼字符串；10Hz 足够跟手 */
     var _hb = (G.time * 10) | 0;
     if (G._hudB !== _hb || !G._hudL){
-      var dps = Math.round(dpsEst());
+      /* 练习场显示真实 3 秒采样；普通局这才是面板估算 DPS */
+      var dps = G.practice ? (G.time >= 3 ? Math.round(G.dpsShow || 0) : null) : Math.round(dpsEst());
+      var dpsTxt = dps === null ? '—' : fmt(dps);
+      var dpsTag = G.practice ? (EN_LANG ? 'DPS 3s ~' : 'DPS 3s≈') : (EN_LANG ? 'DPS ~' : 'DPS≈');
       var arm = Math.round((1 - armorTaken(pp.armor))*100);
       G._hudL = EN_LANG
-        ? ['DPS≈' + fmt(dps), 'Armor ' + arm + '% · Crit ' + Math.round((pp.crit||0)*100) + '%']
-        : ['DPS≈' + fmt(dps), '减伤 ' + arm + '% · 暴击 ' + Math.round((pp.crit||0)*100) + '%'];
+        ? [dpsTag + dpsTxt, 'Armor ' + arm + '% · Crit ' + Math.round((pp.crit||0)*100) + '%']
+        : [dpsTag + dpsTxt, '减伤 ' + arm + '% · 暴击 ' + Math.round((pp.crit||0)*100) + '%'];
       G._hudB = _hb;
     }
     ctx.textAlign = 'left';
@@ -11617,6 +11662,7 @@ document.getElementById('btnSkipPick').addEventListener('click', function(){
 });
 
 document.getElementById('buildList').addEventListener('click', function(ev){
+  if (!G || G.state !== 'shop') return;
   var t = ev.target.closest ? ev.target.closest('[data-sword]') : null;
   if (!t) return;
   var sp = 70 + (G.swords || 0)*80;
@@ -11628,6 +11674,7 @@ document.getElementById('buildList').addEventListener('click', function(ev){
   try{ saveCheckpoint(); }catch(e){}
 });
 document.getElementById('shopList').addEventListener('click', function(ev){
+  if (!G || G.state !== 'shop') return;
   var t = ev.target.closest ? ev.target.closest('[data-shop],[data-sword],[data-swordup]') : null;
   if (!t) return;
   if (t.hasAttribute('data-sword')){
