@@ -430,10 +430,10 @@ var MODS = [
   {id:'fog',   name:'雾潮',    tip:'视野压缩，怪物从暗处涌来', k:'down'},
   {id:'gem',   name:'结晶雨',  tip:'晶体成片落下，本波升级飞快', k:'up'},
   {id:'air',   name:'补给空投', tip:'怪物变少，补给与金币翻倍', k:'mix'},
-  {id:'elite', name:'精英潮',  tip:'只出精英与重甲，击杀额外星核', k:'mix'},
+  {id:'elite', name:'精英潮',  tip:'刷怪只出精英与重甲（开场小怪除外），击杀额外星核', k:'mix'},
   {id:'hunter',name:'追猎者',  tip:'一只杀不死的猎手持续逼近', k:'down'},
   {id:'zone',  name:'收缩毒圈', tip:'安全区不断缩小，出界持续掉血', k:'down'},
-  {id:'hold',  name:'战线守护', tip:'守住中央发生器，离场 5 秒失守并扣 25% 生命', k:'mix'},
+  {id:'hold',  name:'战线守护', tip:'守住中央发生器，离场 5 秒失守并扣 25% 生命（受护甲/减伤影响）', k:'mix'},
   {id:'storm', name:'静电风暴', tip:'射速 +40%、射程 -30%、弹道随机偏转', k:'mix'},
   {id:'reso',  name:'同系共鸣', tip:'某一系强化权重翻倍，质变只需 2 张', k:'up'},
   {id:'twin',  name:'双生首领', tip:'两只弱化小首领同时出现', k:'down'},
@@ -466,7 +466,7 @@ var MODS = [
 ];
 
 var SHOP_POOL = [
-  {id:'med',    name:'急救包',   base:26, desc:'缺血越多补得越多；满血时半价，但不会回血',
+  {id:'med',    name:'急救包',   base:26, desc:'缺血越多补得越多；满血时不能购买',
    apply:function(p){ var miss = Math.min(1, Math.max(0, 1 - p.hp/(p.hpMax||1))); p.hp = Math.min(p.hpMax, p.hp + p.hpMax*(0.2 + 0.3*miss)); }},
   {id:'plate',  name:'装甲板',   base:32, desc:'生命上限 +30，并回满这部分',    apply:function(p){p.hpMax+=30;p.hp+=30;}},
   {id:'ammo',   name:'弹头校准', base:38, desc:'全部伤害 +12%',                apply:function(p){p.dmgAdd+=0.12;}},
@@ -1473,21 +1473,43 @@ function spawnEnemy(type, atX, atY){
         * lvK
         * (1 + 0.12*Math.max(0, (G.cycle||1)-1));   /* 周目血量倍率：普通/精英/悬赏同样生效 */
   var hpMulCached = modHpMul();
+  /* 速度拆成“基础”和“本波加成”两部分：swift/守关狂暴只持续本波，
+     换波时要能还原，不能让上一波的加速永久烘进存活怪身上 */
+  var spdBase = t.spd*(1 + 0.017*(G.wave-1))*(1 + 0.08*Math.max(0,(G.cycle||1)-1))*(G.wave <= 3 ? 0.85 : 1);
+  var spdMod = (MODF.swift ? 1.35 : 1)*(G.enrageW === G.wave ? 1.3 : 1);
   var e = {
     type:type,
     x: atX !== undefined ? atX : p.x + Math.cos(ang)*rad,
     y: atY !== undefined ? atY : p.y + Math.sin(ang)*rad,
     r: t.r,
     hp: t.hp*k*hpMulCached, hpMax: t.hp*k*hpMulCached,
-    spd: t.spd*(1 + 0.017*(G.wave-1))*(MODF.swift ? 1.35 : 1)*(1 + 0.08*Math.max(0,(G.cycle||1)-1))*(G.wave <= 3 ? 0.85 : 1)*(G.enrageW === G.wave ? 1.3 : 1),
+    spd: spdBase*spdMod,
     dmg: t.dmg*Math.min(4.2, (1 + 0.055*(G.wave-1)) * (wN > 0 ? Math.min(3.2, Math.pow(1.045, wN)) : 1))*(modOn('bloodmoon') ? 1.4 : 1), col: t.col, xp: t.xp, shape: t.shape,
     rot: rnd(0,6.28), tcd:0, shootT: rnd(0.8,2.4),
     hurt:0, dead:false, boss:false, shoot:!!t.shoot, elite:false
   };
+  e._baseSpd = spdBase;
+  e._spdMod = spdMod;
   var hb = (G.half || CFG.world) - 26;
   e.x = clamp(e.x, -hb, hb); e.y = clamp(e.y, -hb, hb);
   G.enemies.push(e);
   return e;
+}
+
+/* 换波时撤掉只属于上一波的速度加成：swift、守关超时狂暴 */
+function stripWaveSpeedBuffs(){
+  if (!G || !G.enemies) return;
+  for (var i=0;i<G.enemies.length;i++){
+    var e = G.enemies[i];
+    if (!e || e.dead) continue;
+    if (typeof e._baseSpd === 'number' && isFinite(e._baseSpd) && e._baseSpd >= 0){
+      e.spd = e._baseSpd;
+    } else {
+      var m = e._spdMod;
+      if (typeof m === 'number' && isFinite(m) && m > 1) e.spd /= m;
+    }
+    e._spdMod = 1;
+  }
 }
 
 function aimLead(e, speed){
@@ -1582,6 +1604,7 @@ function spawnBossNow(w){
     phase:1, haste:1, introT:0.6
   };
   if (modOn('bossrage')){ e.dmg *= 1.25; e.haste = (e.haste || 1) * 0.8; }
+  e._baseSpd = e.spd;
   G.enemies.push(e);
   G.boss = e; G.bossDef = b;
   G.shake = 14;
@@ -2166,6 +2189,8 @@ function waveStart(){
   G.dpsPrev = 0; G.dpsW = 0; G.dpsShow = 0;
   G.wk0 = (G.kills || 0);   /* 每波击杀的起点：结算页要按波拆开看 */
   G.wave++;
+  /* 换波先还原上一波存活怪的速度，再按新波异变重新刷怪 */
+  stripWaveSpeedBuffs();
   /* 上一波剩不到 3 秒的预警不能带进下一波：否则新波刚开打，旧首领就从玩家背后落地。 */
   if (!G.resuming) G.bossWarn = null;
   /* 满员没挤进来的守关不能直接作废：改挂到当前波，腾出位置后由 waveExtras/updateSpawn 补生成 */
@@ -2381,7 +2406,8 @@ function saveCheckpoint(persist, force){
         spd:G.boss.spd, dmg:G.boss.dmg, col:G.boss.col, xp:G.boss.xp,
         rot:G.boss.rot, tcd:G.boss.tcd, timer:G.boss.timer, hurt:G.boss.hurt,
         phase:G.boss.phase, haste:G.boss.haste, introT:G.boss.introT,
-        dashT:G.boss.dashT, dashVX:G.boss.dashVX, dashVY:G.boss.dashVY
+        dashT:G.boss.dashT, dashVX:G.boss.dashVX, dashVY:G.boss.dashVY,
+        baseSpd:G.boss._baseSpd
       } : null,
       /* 旧首领跨波还活着、新首领已经顶上来时，G.boss 只指向新首领；
          旧首领不单独入档，刷新一次就白消失。这里把其余存活首领一并存下。 */
@@ -2430,7 +2456,7 @@ function saveCheckpoint(persist, force){
       /* 双生首领的两只小首领不是 G.boss，刷新不存就只剩主首领，白少打两只 */
       minis: (G.enemies || []).filter(function(e){ return e && e.mini && !e.dead; }).map(function(e){
         return { key:e.bossDef && e.bossDef.key, x:e.x, y:e.y, r:e.r, hp:e.hp, hpMax:e.hpMax,
-          spd:e.spd, dmg:e.dmg, col:e.col, xp:e.xp, rot:e.rot, tcd:e.tcd, timer:e.timer,
+          spd:e.spd, baseSpd:e._baseSpd, dmg:e.dmg, col:e.col, xp:e.xp, rot:e.rot, tcd:e.tcd, timer:e.timer,
           hurt:e.hurt, shootT:e.shootT };
       }),
       diff: (G.diff && G.diff.key) || S.diff, char: G.charUsed || S.char, hist: G.hist || [],
@@ -2802,6 +2828,7 @@ function resumeRun(){
     cpbounty.hpMax = cpNum(cpbounty.hpMax, cpbounty.hp, 1, 1e12);
     if (cpbounty.hp > cpbounty.hpMax) cpbounty.hp = cpbounty.hpMax;
     cpbounty.spd = cpNum(cpbounty.spd, 40, 0, 1e4);
+    cpbounty._baseSpd = cpNum(cpbounty._baseSpd, cpbounty.spd, 0, 1e4);
     cpbounty.dmg = cpNum(cpbounty.dmg, 1, 0, 1e6);
     cpbounty.xp = cpNum(cpbounty.xp, 8, 0, 1e6);
     cpbounty.timer = cpNum(cpbounty.timer, 0, 0, 1e6);
@@ -2839,6 +2866,7 @@ function resumeRun(){
         dashVX:cpNum(cpb.dashVX, 0, -1e4, 1e4), dashVY:cpNum(cpb.dashVY, 0, -1e4, 1e4)
       };
       if (rbe.hp > rbe.hpMax) rbe.hp = rbe.hpMax;
+      rbe._baseSpd = cpNum(cpb.baseSpd, rbe.spd, 0, 1000);
       G.enemies.push(rbe); G.boss = rbe; G.bossDef = rbdef;
     }
   }
@@ -2861,6 +2889,7 @@ function resumeRun(){
       xb.r = cpNum(xb.r, xb.bossDef.r || 30, 8, 300); xb.hp = cpNum(xb.hp, 1, 1, 1e12);
       xb.hpMax = cpNum(xb.hpMax, xb.hp, 1, 1e12); if (xb.hp > xb.hpMax) xb.hp = xb.hpMax;
       xb.spd = cpNum(xb.spd, xb.bossDef.spd || 40, 0, 1000);
+      xb._baseSpd = cpNum(xb._baseSpd, xb.spd, 0, 1000);
       xb.dmg = cpNum(xb.dmg, xb.bossDef.dmg || 10, 0, 1000);
       xb.xp = cpNum(xb.xp, 20, 0, 1e6); xb.rot = cpNum(xb.rot, 0, -1e4, 1e4);
       xb.tcd = cpNum(xb.tcd, 0, 0, 100); xb.timer = cpNum(xb.timer, 1.2, 0, 100);
@@ -2887,7 +2916,7 @@ function resumeRun(){
     var cmdef = null;
     for (var cmk=0; cmk<BDEF.length; cmk++){ if (BDEF[cmk].key === cm0.key){ cmdef = BDEF[cmk]; break; } }
     if (!cmdef) continue;
-    G.enemies.push({
+    var cmini = {
       type:'elite', x:cpNum(cm0.x, 0, -1e5, 1e5), y:cpNum(cm0.y, 0, -1e5, 1e5),
       r:cpNum(cm0.r, cmdef.r*0.8, 8, 200), hp:cpNum(cm0.hp, 1, 1, 1e12),
       hpMax:cpNum(cm0.hpMax, 1, 1, 1e12), spd:cpNum(cm0.spd, cmdef.spd, 0, 1000),
@@ -2896,7 +2925,9 @@ function resumeRun(){
       timer:cpNum(cm0.timer, 1.6, 0, 100), hurt:cpNum(cm0.hurt, 0, 0, 10),
       shootT:cpNum(cm0.shootT, 1.6, 0.2, 100), dead:false, boss:false, elite:true, mini:true,
       shoot:true, bossDef:cmdef
-    });
+    };
+    cmini._baseSpd = cpNum(cm0.baseSpd, cmini.spd, 0, 1000);
+    G.enemies.push(cmini);
   }
   var cpw = cpw0;
   if (cpw && typeof cpw.key === 'string' && G.bossWaveDone !== G.wave){
@@ -3062,6 +3093,8 @@ function resumeRun(){
       cmob.hpMax = cpNum(cmob.hpMax, cmob.hp, 1, 1e12);
       if (cmob.hp > cmob.hpMax) cmob.hp = cmob.hpMax;
       cmob.spd = cpNum(cmob.spd, 40, 0, 1e4); cmob.dmg = cpNum(cmob.dmg, 1, 0, 1e6);
+      cmob._baseSpd = cpNum(cmob._baseSpd, cmob.spd, 0, 1e4);
+      cmob._spdMod = cpNum(cmob._spdMod, 1, 1, 10);
       cmob.xp = cpNum(cmob.xp, 1, 0, 1e6); cmob.timer = cpNum(cmob.timer, 0, 0, 1e6);
       cmob.tcd = cpNum(cmob.tcd, 0, 0, 1e6); cmob.hurt = cpNum(cmob.hurt, 0, 0, 1e6);
       cmob.rot = cpNum(cmob.rot, 0, -1e6, 1e6);
@@ -3795,6 +3828,7 @@ function spawnTwinBosses(withBoss){
       rot:0, tcd:0, timer:1.6, hurt:0, dead:false, shootT:rnd(0.8,2.4),
       boss:false, elite:true, mini:true, shoot:true, bossDef:b
     };
+    e._baseSpd = e.spd;
     G.enemies.push(e);
   }
 }
@@ -3842,7 +3876,7 @@ function shopPrice(it){
   var rolls = (G && G.shopRolls) || 0;
   var waveM = 1 + 0.10 * Math.max(0, (shopWave || 0) - 5);
   var cumM = 1 + 0.26 * buys + 0.12 * rolls;   /* 单局累计涨价收敛：买 10 件约 ×3.6，而不是原来的 ×5.2 */
-  /* 急救包按缺血浮动：满血半价，越缺血越贵（补贴越多） */
+  /* 急救包按缺血浮动：满血虽是半价，但不可购买；越缺血越贵（补贴越多） */
   var hpM = 1;
   if (it.id === 'med' && G && G.player){
     var miss = Math.min(1, Math.max(0, 1 - G.player.hp / (G.player.hpMax || 1)));
@@ -4536,7 +4570,7 @@ function spawnGate(){
   e.gate = true; e.r = 34;
   e.hpMax = 900 * (1 + 0.34*Math.max(0, G.wave-10)) * 1.9 * Math.sqrt(G.diff.hpMul);
   e.hp = e.hpMax;
-  e.spd *= 0.62; e.dmg *= 1.35;
+  e.spd *= 0.62; e._baseSpd = (typeof e._baseSpd === 'number' ? e._baseSpd*0.62 : e.spd); e.dmg *= 1.35;
   G.gate = {e:e, t:50, max:50};
   toast(EN_LANG ? 'Gate guard appeared · kill it within 50s or the horde enrages'
                 : '守关重甲出现 · 50 秒内击杀，超时全场狂暴');
@@ -4565,7 +4599,13 @@ function updateGate(dt){
     G.gateDoneWave = G.wave;
     /* 狂暴按"本波"生效：当场这批先加速，之后本波新刷的怪也要吃到（见 spawnEnemy） */
     G.enrageW = G.wave;
-    for (var i=0;i<G.enemies.length;i++){ if (!G.enemies[i].dead) G.enemies[i].spd *= 1.3; }
+    for (var i=0;i<G.enemies.length;i++){
+      var _ee = G.enemies[i];
+      if (!_ee || _ee.dead) continue;
+      /* 没有基础速度的旧存档怪：记下倍率，换波时按倍率还原 */
+      if (typeof _ee._baseSpd !== 'number' || !isFinite(_ee._baseSpd)) _ee._spdMod = (isFinite(_ee._spdMod) && _ee._spdMod > 1 ? _ee._spdMod : 1) * 1.3;
+      _ee.spd *= 1.3;
+    }
     toast(EN_LANG ? 'Gate timed out · the horde enrages' : '守关超时 · 全场敌人狂暴');
     try{ saveCheckpoint(); }catch(e){}
   }
