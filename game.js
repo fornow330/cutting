@@ -4712,9 +4712,9 @@ function startPractice(){
      练习场只测假人，先把这些真怪清掉，否则自动瞄准/伤害统计会被它们分走。 */
   G.enemies = []; G.ebullets = []; G.bullets = [];
   spawnDummies();
-  toast(EN_LANG ? 'Practice · from wave 20, infinite HP, test DPS on the dummy'
-                : '练习场 · 20 波起，无限生命，中央假人测 DPS');
-  hint(EN_LANG ? 'Practice: no Cores or records; bottom shows measured 3s DPS' : '练习场不计星核与战绩；底部显示近 3 秒实测 DPS', 6500);
+  toast(EN_LANG ? 'Practice · from wave 20, infinite HP, fixed ×1, test DPS on the dummy'
+                : '练习场 · 20 波起，无限生命，固定 ×1，中央假人测 DPS');
+  hint(EN_LANG ? 'Practice: no Cores or records; fixed ×1; bottom shows measured 3s DPS' : '练习场不计星核与战绩；固定 ×1 倍速；底部显示近 3 秒实测 DPS', 6500);
 }
 
 /* --- 敌人 --- */
@@ -10843,8 +10843,8 @@ function restartRun(){
     G.enemies = []; G.ebullets = []; G.bullets = []; G.gems = []; G.pickups = [];
     /* 重开也要有假人：只在 startPractice 里生成，重开就只有 3 只小怪，底部 DPS 读数没目标可打 */
     spawnDummies();
-    hint(EN_LANG ? 'Practice: no Cores or records; bottom shows measured 3s DPS' : '练习场不计星核与战绩；底部显示近 3 秒实测 DPS', 6500);
-    toast(EN_LANG ? 'Practice: no Cores or records' : '练习模式：不计星核与战绩');
+    hint(EN_LANG ? 'Practice: no Cores or records; fixed ×1; bottom shows measured 3s DPS' : '练习场不计星核与战绩；固定 ×1 倍速；底部显示近 3 秒实测 DPS', 6500);
+    toast(EN_LANG ? 'Practice: no Cores or records; fixed ×1' : '练习模式：不计星核与战绩；固定 ×1 倍速');
   }
 }
 bind('btnRestart', restartRun);
