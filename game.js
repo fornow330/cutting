@@ -3333,13 +3333,17 @@ function spawnBounty(){
 
 function spawnWaveContent(){
   var bossWave = (G.wave % 5 === 0);
+  /* 本波首领已经结算过（通常在击杀首领后读档回来）：
+     不能再补刷基怪/双生小首领，否则每次刷新都能白拿一批经验与精英掉落。 */
+  var bossCleared = !!(bossWave && G.bossWaveDone === G.wave);
   /* 练习场固定从第 20 波（首领波）起步：真首领不算战绩、平白多一个血条，直接按普通波处理 */
   if (bossWave && G.practice){
     toast(EN_LANG ? 'Wave ' + G.wave : ('第 ' + G.wave + ' 波'));
     for (var wp=0; wp<3; wp++) spawnEnemy('grunt');
   } else if (bossWave){
-    /* 首领已被击杀（例如击杀后刷新续局）：不再重刷首领，按普通波补几只小怪收尾 */
-    if (G.bossWaveDone === G.wave){ toast(EN_LANG ? ('Wave ' + G.wave) : ('第 ' + G.wave + ' 波')); for (var wb=0; wb<3; wb++) spawnEnemy('grunt'); }
+    /* 首领已被击杀：只提示波次，不再补刷小怪。补刷的普通怪虽然会被续局快照替换，
+       但旧档没有 mobs 字段时会真的多出 3 只；统一交给存档里的怪恢复。 */
+    if (bossCleared){ toast(EN_LANG ? ('Wave ' + G.wave) : ('第 ' + G.wave + ' 波')); }
     else spawnBoss();
   }
   else {
@@ -3348,10 +3352,11 @@ function spawnWaveContent(){
   }
   /* 虫群领主：首领波以前直接跳进 spawnBoss/补怪分支，导致“每波额外刷 6 只”在每 5 波失效。
      统一放在分支外，练习场除外。 */
-  if (!G.practice && modOn('swarmlord')){ for (var sl=0; sl<6; sl++) spawnEnemy('grunt'); }
+  if (!G.practice && modOn('swarmlord') && !bossCleared){ for (var sl=0; sl<6; sl++) spawnEnemy('grunt'); }
   /* 双生首领以前只写在 else 分支里，首领波永远遇不到这一条异变。
-     现在首领波也叠一对，但血量/伤害再砍一档，别让一局同时吃三个首领 */
-  if (modOn('twin')){
+     现在首领波也叠一对，但血量/伤害再砍一档，别让一局同时吃三个首领。
+     首领已结算的波不再补双生：否则击杀主首领后反复刷新，每次都能白拿两只精英。 */
+  if (modOn('twin') && !bossCleared){
     spawnTwinBosses(bossWave);
     if (bossWave) comboToast(EN_LANG ? 'Twin minis joined the fight' : '双生小首领加入战场');
   }
