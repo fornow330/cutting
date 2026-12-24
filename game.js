@@ -2331,6 +2331,9 @@ function saveCheckpoint(persist, force){
   try{
     S.checkpoint = {
       wave: G.wave, waveT: G.waveT, time: G.time, kills: G.kills, coins: G.coins,
+      /* 当前实际倍速要入档：低帧率救援会把本局临时降到 ×1，但只存 S.set.speed 时，
+         暂停/刷新后 resumeRun 又按玩家偏好接回 ×10，救援等于白做。 */
+      speed: G.speed || 1,
       coinEarned: G.coinEarned || 0,
       coresBonus: G.coresBonus || 0, cycle: G.cycle || 1, swords: G.swords || 0,
       dmg: G.runDmg || 0, tkn: G.runTaken || 0,
@@ -2554,6 +2557,11 @@ function resumeRun(){
   G.ebullets = [];
   G.bullets = [];
   G.wave = cpNum(cp.wave, 1, 1, 2000) - 1;
+  /* 续局接回存档时的实际倍速，而不是 S.set.speed 里的“偏好倍速”。
+     老档没有 speed 字段时仍回退到当前设置，保持兼容。 */
+  var _cpSpd = cpNum(cp.speed, G.speed || 1, 0.5, 10);
+  G.speed = SPEEDS.indexOf(_cpSpd) >= 0 ? _cpSpd : 1;
+  applySpeedLabel();
   G.gateDoneWave = cpNum(cp.gateDoneWave, 0, 0, 2000);
   G.shopDoneWave = cpNum(cp.shopDoneWave, 0, 0, 2000);
   /* 存档停在商店界面时，waveStart 不能因为 shopDoneWave 还是旧值就再 openShop 一次：
@@ -12125,13 +12133,15 @@ function frame(ts){
     if ((G.lowFpsT || 0) > 3.5 && !G.rescuing && (!S.lastRescue || nowR - S.lastRescue > 30000)){
       G.rescuing = true;
       G.lowFpsT = 0;
+      /* 先把本局降到 ×1 再存档：saveCheckpoint 现在带 speed 字段，
+         顺序反了会把救援前的 ×10 写进续局点，暂停后立刻又回到高速。 */
+      if (G.speed > 1){ G.speed = 1; applySpeedLabel(); }
       saveCheckpoint();
       S.lastRescue = Date.now();
       saveNow();
       AUTOQ.lv = 2; AUTOQ.on = true; resize();
       /* 自动救帧只把本局临时降到 ×1；不要走 setSpeed(1)，否则会把玩家在设置里
          选好的 ×2/×3 偏好永久改成 ×1，下一局还得手动调回来。 */
-      if (G.speed > 1){ G.speed = 1; applySpeedLabel(); }
       toast(EN_LANG ? 'Low FPS · quality lowered and speed set to ×1; run continues' : '帧率偏低 · 已自动降画质并降到 ×1，不打断本局');
       setTimeout(function(){ if (G) G.rescuing = false; }, 12000);
     }
