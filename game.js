@@ -10428,8 +10428,14 @@ function startRun(isDaily, dayKey, seed, keepCp){
        旧续局点还在 localStorage 里，启动会直接把上一局接回来 */
     try{ saveNow(true); }catch(e){}
   }
-  /* 设置里选过倍速就别每次开局重置：以前 G.speed=1 直接覆盖，喜欢 ×3 的每局都要手动点 */
-  G.speed = (S.set && SPEEDS.indexOf(S.set.speed) >= 0) ? S.set.speed : 1;
+  /* 新开主线局统一从 ×1 起步：旧版会把上一局留下的 ×5/×10 直接带进新局，
+     刚落地就被怪潮追着跑，玩家会误以为“开局节奏失控/直接进高压状态”。
+     续局（keepCp）保留原来的倍速，避免暂停后回来突然变慢；每日/练习场随后各自锁 ×1。 */
+  var _savedSp = (S.set && SPEEDS.indexOf(S.set.speed) >= 0) ? S.set.speed : 1;
+  G.speed = (!isDaily && !keepCp) ? 1 : _savedSp;
+  /* 新局实际按 ×1 跑，就把偏好也同步成 ×1：否则暂停/刷新后续局会按 S.set 里的旧 ×10 接回来，
+     又变成“开局节奏突然变快”。对局内点倍速仍会正常写回 S.set。 */
+  if (!isDaily && !keepCp && S.set) S.set.speed = 1;
   /* 每日榜同种子同起点：不同倍速会让模拟步数和随机消耗完全不同，必须锁 ×1 */
   if (isDaily) G.speed = 1;
   G.daily = !!isDaily;
@@ -10485,9 +10491,9 @@ function goHome(){
   if (G && G.state !== 'menu' && !G.daily && !G.practice){ S.checkpoint = null; }
   try{ sessionStorage.removeItem('gz_daily'); sessionStorage.removeItem('gz_practice'); sessionStorage.removeItem('gz_live'); }catch(e){}
   G = newGame();
-  /* 回菜单后倍速按钮应显示玩家在设置里选的偏好，而不是固定 ×1：
-     之前下一局按 ×3 开打，菜单却显示 ×1，看起来像设置没生效 */
-  G.speed = (S.set && SPEEDS.indexOf(S.set.speed) >= 0) ? S.set.speed : 1;
+  /* 菜单/新局统一显示 ×1：新主线开局固定从 ×1 起步，玩家进局后再点倍速；
+     菜单再显示上一局的 ×10 会让人以为下一局也会直接 ×10 开局。 */
+  G.speed = 1;
   G.state = 'menu';
   applySpeedLabel();
   JOY.active = false; JOY.dx = 0; JOY.dy = 0;
