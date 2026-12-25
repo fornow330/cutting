@@ -1508,7 +1508,7 @@ function newGame(){
     bossThin:0,
     /* 动态压力导演：只在第 6 波后、非每日/练习/训练时生效。
        harm=近几秒每秒掉血比例，reach=普通怪最近死亡点离屏幕边缘的归一化距离。
-       不写进续局点：它只是难度手感，不应该让刷新变成“重置难度”。 */
+       连续状态写入续局点，刷新不能把高压局重置成零压力。 */
     ten:{lv:0, harm:0, reach:0.35, lastHp:p.hp, lastKill:0, active:false},
     shopDoneWave:0, shopSoldLk:{}
   };
@@ -1683,8 +1683,9 @@ function spawnBoss(){
   /* 每次预警分配唯一编号：同一只旧首领跨波存活时，下一只同类型首领的 key 会和它相同，
      续局只比 key 会把“新首领预警”误判成“本体已在场”而吞掉整只新首领。 */
   G.bossWarn = {t:3.0, def:b, ang:ang, rad:rad, k:k, uid:(_bossUid = (_bossUid || 0) + 1)};
-  /* 预警 3 秒 + 落地后 9 秒：首领波开场减杂兵，读完招再恢复正常密度 */
-  G.bossThin = 12;
+  /* 预警 3 秒 + 落地后 9 秒：首领波开场减杂兵，读完招再恢复正常密度。
+     续局如果存档里已有精确 bossThin，不能让 waveStart 重挂预警时又写回 12 秒。 */
+  if (!(G.resuming && G._resumeBossThinValid)) G.bossThin = 12;
   sfx('boss');
   return null;
 }
@@ -2568,6 +2569,13 @@ function saveCheckpoint(persist, force){
         ? pendingPicks.map(function(pk0){ return {kind: pk0.kind, id: pk0.def.id}; })
         : null,
       gateDoneWave: G.gateDoneWave || 0, enrageW: G.enrageW || 0,
+      /* 动态压力导演的连续状态要入档：以前只存 lastHp，lv/harm/reach 刷新后从 0 重来，
+         高压局刷新一次就把难度重置成“零压力”，而且 first tenTick 会重新采样 harm。 */
+      ten: G.ten ? {
+        lv: G.ten.lv || 0, harm: G.ten.harm || 0,
+        reach: (typeof G.ten.reach === 'number' ? G.ten.reach : 0.35),
+        lastKill: G.ten.lastKill || 0
+      } : null,
       gate: (G.gate && G.gate.e && G.gate.e.hp > 0) ? {t:G.gate.t, max:G.gate.max, hp:G.gate.e.hp, x:G.gate.e.x, y:G.gate.e.y} : null,
       /* 首领本体必须入档：只存 bossWaveDone 不够，刷新时 boss 还活着但副本不在，
          waveStart 会重新 spawn 一只满血首领，等于刷新白重置整场首领战 */
@@ -2746,7 +2754,19 @@ function resumeRun(){
   }
   /* 超时的狂暴要跟着续局一起回来：否则刷新一下就白拿一次"取消惩罚" */
   G.enrageW = cpNum(cp.enrageW, 0, 0, 2000);
+  /* 压力导演也接回存档：lv/harm/reach 不清零，刷新不能重置难度；
+     lastHp 在下面按恢复后的真实生命再对齐，避免把缺的血算成读档瞬间掉血。 */
+  var cpTen = cpObj(cp.ten);
+  if (G.ten && cpTen){
+    G.ten.lv = cpNum(cpTen.lv, 0, -1, 1);
+    G.ten.harm = cpNum(cpTen.harm, 0, 0, 10);
+    G.ten.reach = cpNum(cpTen.reach, 0.35, 0, 1.2);
+    G.ten.lastKill = cpNum(cpTen.lastKill, 0, 0, 1e7);
+  }
   G.time = cpNum(cp.time, 0, 0, 1e7);
+  /* 坏档可能把 lastKill 写到比当前 time 还大；不清掉会让“8 秒没击杀就回落 reach”
+     永远不触发，压力导演一直按“玩家在边缘清场”加压。 */
+  if (G.ten) G.ten.lastKill = Math.min(G.ten.lastKill || 0, G.time);
   G.kills = cpNum(cp.kills, 0, 0, 1e9);
   G.coins = cpNum(cp.coins, 0, 0, 1e9);
   G.coinEarned = cpNum(cp.coinEarned, 0, 0, 1e12);
@@ -2756,10 +2776,18 @@ function resumeRun(){
   G.runTaken = cpNum(cp.tkn, 0, 0);
   G.bountyDone = cpNum(cp.bountyDone, 0, 0, 1e6); G.expOver = cpNum(cp.expOver, 0, 0, 1e9); G.bountyRef = null;
   G.bountyWave = cpNum(cp.bountyWave, 0, 0, 2000); G.bountyPending = cpNum(cp.bountyPending, 0, 0, 2000); G.gatePending = cpNum(cp.gatePending, 0, 0, 2000); G.bossWaveDone = cpNum(cp.bossWaveDone, 0, 0, 2000); G.questWave = cpNum(cp.questWave, 0, 0, 2000);
-  G.bossThin = Math.max(G.bossThin || 0, cpNum(cp.bossThin, 0, 0, 12));
+  /* 精确接回存档的减杂兵剩余时间：不能用 Math.max(G.bossThin, cp.bossThin)。
+     waveStart 若在本波重新挂了一只首领预警，会先把 G.bossThin 写成 12；
+     Math.max 会让存档里只剩 9 秒的窗口被拉回 12 秒，刷新反而白赚减杂兵。
+     旧档没有 bossThin 时才退回 waveStart 刚设的值。 */
+  var _cpThinRaw = cp.bossThin;
+  var _cpThinValid = (_cpThinRaw !== undefined && _cpThinRaw !== null && _cpThinRaw !== '');
+  var _cpThin = _cpThinValid ? cpNum(_cpThinRaw, 0, 0, 12) : (G.bossThin || 0);
+  G.bossThin = _cpThin;
   /* waveStart 会在续局时重跑并清零 bossThin；先把存档值留一份给 waveStart 使用，
      否则首领预警期间的减杂兵窗口刷新一次就丢失。 */
   G._resumeBossThin = G.bossThin;
+  G._resumeBossThinValid = _cpThinValid;
   /* 周目上限必须和 set.cycle 的 1000 一致：继续到 99 会把 100+ 周目的续局
      悄悄降回 99 周目，敌人血量/速度变低，结算页的周目也对不上 */
   G.cycle = cpNum(cp.cycle, 1, 1, 1000);
