@@ -5546,16 +5546,22 @@ function update(dt){
     if (pool && pool.length < 400) pool.push(pt);
   }
   pats.length = pn;
-  for (i=G.dmgs.length-1;i>=0;i--){
-    var dn = G.dmgs[i];
+  /* 飘字数量随击杀/受击暴涨，倒序 splice 每删一条都要搬后面的元素；
+     同粒子一样改成写指针原地压缩，一趟遍历、零额外分配。 */
+  var dnN = 0, dms = G.dmgs;
+  for (i=0;i<dms.length;i++){
+    var dn = dms[i];
     dn.t += dt; dn.y -= 34*dt;
     if (dn.t >= dn.life){
       dn.ent = null;   /* 断开与敌人的绑定，避免下次受伤写进这枚已消失的飘字 */
-      G.dmgs.splice(i,1);
+      continue;
     }
+    dms[dnN++] = dn;
   }
-  for (i=G.rings.length-1;i>=0;i--){
-    var rg = G.rings[i];
+  dms.length = dnN;
+  var rgN = 0, rgs = G.rings;
+  for (i=0;i<rgs.length;i++){
+    var rg = rgs[i];
     /* 兜底：老格式（只有 t / max=半径）的环补上 life 与 mx，否则 NaN 会让它永不回收 */
     if (typeof rg.life !== 'number' || !isFinite(rg.life)) rg.life = (typeof rg.t === 'number' ? rg.t : 0.8);
     if (typeof rg.mx !== 'number' || !isFinite(rg.mx)) rg.mx = (rg.max > 8 ? rg.max : (rg.r || 0));
@@ -5565,12 +5571,11 @@ function update(dt){
     /* 视野外的环即使扩到最大半径也看不见：直接丢掉，省掉后续帧的扩张与描边 */
     var rhw = VW*0.5/VZ + 40, rhh = VH*0.5/VZ + 40;
     var rmax = (typeof rg.mx === 'number' && rg.mx > rg.r) ? rg.mx : rg.r;
-    if (Math.abs(rg.x - G.cam.x) - rmax > rhw || Math.abs(rg.y - G.cam.y) - rmax > rhh){
-      G.rings.splice(i,1);
-      continue;
-    }
-    if (!isFinite(rg.r) || rg.life <= 0) G.rings.splice(i,1);
+    if (Math.abs(rg.x - G.cam.x) - rmax > rhw || Math.abs(rg.y - G.cam.y) - rmax > rhh) continue;
+    if (!isFinite(rg.r) || rg.life <= 0) continue;
+    rgs[rgN++] = rg;
   }
+  rgs.length = rgN;
 }
 
 /* ================= 绘制 ================= */
