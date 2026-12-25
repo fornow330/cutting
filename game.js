@@ -5006,7 +5006,8 @@ function updateEnemies(dt){
     e.rot += dt * (e.boss ? 0.6 : 1.6);
 
     var ax = p.x-e.x, ay = p.y-e.y;
-    var d = Math.sqrt(ax*ax + ay*ay) || 1;
+    var d2 = ax*ax + ay*ay;
+    var d = Math.sqrt(d2) || 1;
     var ux = ax/d, uy = ay/d;
 
     /* 首领入场定格：先亮一圈再动手，给玩家反应时间 */
@@ -5044,11 +5045,9 @@ function updateEnemies(dt){
         pushEB({x:e.x+Math.cos(ba)*e.r, y:e.y+Math.sin(ba)*e.r,
           vx:Math.cos(ba)*bv, vy:Math.sin(ba)*bv, r:e.elite?9:6, dmg:e.dmg*(_mSniper?1.35:1), life:3.2,
           bk:(e.mini && e.bossDef && e.bossDef.key) || '', bp:e.phase || 1});
-      } else if (e.shootT <= 0.4 && d < 620){
-        e.aimA = aimLead(e, _mBarrage ? 306 : 245);
-        e.aimT = Math.max(0, e.shootT);
-        e.aimMax = 0.4;
       }
+      /* 原这里的 aimA/aimT/aimMax 只在写入、没有任何绘制/逻辑读取，
+         还每帧为每只远程怪额外算一次 aimLead；删掉这组死字段，热路径少三次属性写和一次三角函数预测。 */
     }
 
     /* 群体推挤统一交给 separateEnemies（网格加速） */
@@ -5063,7 +5062,7 @@ function updateEnemies(dt){
       }
       continue;
     }
-    if (dist2(p.x,p.y,e.x,e.y) < (e.r+p.r)*(e.r+p.r)){
+    if (d2 < (e.r+p.r)*(e.r+p.r)){
       if (e.tcd <= 0){
         e.tcd = e.boss ? 1.1 : 1.0;
         burst(p.x, p.y, P.red, 110, 6);
