@@ -2430,7 +2430,7 @@ function waveStart(){
   /* skipShopThisWave 只该跳过“重新开商店”，不能连本波内容一起跳过：
      商店关掉后的快照里没有小怪实体，跳过后刷新会得到一个空波。
      但“停在商店”的续局例外：本波内容交给 closeShop 只生成一次，避免特殊内容刷两遍。 */
-  if (!(G.resuming && G._resumeShop && skipShopThisWave)){ spawnWaveContent(); waveExtras(); }
+  if (!(G.resuming && (G._resumeShop || G._resumeShopDone) && skipShopThisWave)){ spawnWaveContent(); waveExtras(); }
   /* 本波内容生成后必须再存一次：waveStart 中间那次快照早于 boss/悬赏/守关/支线生成，
      玩家在自动存档的 6 秒内刷新，会重跑一遍本波内容（首领回满、悬赏多一只）。
      续局本身不覆盖，最后由 resumeRun 统一保存。 */
@@ -3009,6 +3009,13 @@ function resumeRun(){
   /* waveStart 会在下面 cp.shop 恢复之前执行：停商店的续局必须先让 _resumeShop 生效，
      否则它会先按补给波刷一遍本波内容，closeShop 再刷一遍，怪/首领/悬赏全部翻倍。 */
   G._resumeShop = false;
+  /* 补给波关店后的快照（shopDoneWave 已记到本波、且带 mobs 快照）说明本波内容
+     已经生成过一次。旧逻辑只跳过“重新开店”，仍会再跑 spawnWaveContent/waveExtras，
+     新刷出的悬赏/特殊实体要等后面 mobs 过滤才清掉，遇到快照缺失就会白赚一只。
+     这里把“已生成内容”也标记出来，交给 waveStart 一次跳过。 */
+  G._resumeShopDone = !!(Array.isArray(cp.mobs) &&
+    cpNum(cp.shopDoneWave, 0, 0, 2000) === cpNum(cp.wave, 1, 1, 2000) &&
+    cpNum(cp.shopDoneWave, 0, 0, 2000) > 0);
   var cpShopEarly = cpObj(cp.shop);
   if (cpShopEarly && Array.isArray(cpShopEarly.list) && cpShopEarly.list.length){
     for (var cse=0; cse<cpShopEarly.list.length; cse++){
@@ -3499,6 +3506,7 @@ function resumeRun(){
     }
   }
   G._resumeShop = false;
+  G._resumeShopDone = false;
   try { saveCheckpoint(); } catch(e){}
   toast(EN_LANG ? ('Resumed · wave ' + G.wave) : ('继续 · 第 ' + (G.wave) + ' 波'));
 }
