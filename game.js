@@ -5013,17 +5013,18 @@ function updateEnemies(dt){
     if (e.tcd > 0) e.tcd -= dt;
     e.rot += dt * (e.boss ? 0.6 : 1.6);
 
-    var ax = p.x-e.x, ay = p.y-e.y;
-    var d2 = ax*ax + ay*ay;
-    var d = Math.sqrt(d2) || 1;
-    var ux = ax/d, uy = ay/d;
-
-    /* 首领入场定格：先亮一圈再动手，给玩家反应时间 */
+    /* 首领入场定格：先亮一圈再动手，给玩家反应时间。
+       定格期间不会移动，距离/单位向量这组 sqrt+除法等落地后再算。 */
     if (e.introT > 0){
       e.introT -= dt;
       G.shake = Math.max(G.shake, e.introT > 0.25 ? 8 : 4);
       continue;
     }
+
+    var ax = p.x-e.x, ay = p.y-e.y;
+    var d2 = ax*ax + ay*ay;
+    var d = Math.sqrt(d2) || 1;
+    var ux = ax/d, uy = ay/d;
 
     if (e.boss){
       bossAct(e, dt, p);
@@ -5154,11 +5155,8 @@ function updateBullets(dt){
       }
     }
     if (gone || Math.abs(b.x-G.cam.x) > VW*0.9 || Math.abs(b.y-G.cam.y) > VH*0.9){
-      /* 倒序遍历时用“末尾补位 + pop”代替 splice：splice 要把后面元素整体前移，
-         后期 200+ 子弹一帧掉十几颗时纯属白搬 */
-      var lastB = G.bullets.length - 1;
-      if (i !== lastB) G.bullets[i] = G.bullets[lastB];
-      G.bullets.length = lastB;
+      /* 倒序遍历、末尾已处理：O(1) 补位回收，避免 splice 整体前移 */
+      swapDrop(G.bullets, i);
     }
   }
 
