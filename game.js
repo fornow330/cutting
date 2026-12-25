@@ -2502,6 +2502,9 @@ function saveCheckpoint(persist, force){
       /* 当前实际倍速要入档：低帧率救援会把本局临时降到 ×1，但只存 S.set.speed 时，
          暂停/刷新后 resumeRun 又按玩家偏好接回 ×10，救援等于白做。 */
       speed: G.speed || 1,
+      /* 低帧率救援会把“实际生效倍速”压到 slowSp，但玩家选的 G.speed 仍是 ×10。
+         只存 G.speed 会让刷新后续局直接回到 ×10，低帧率救援等于白做。 */
+      slowSp: G.slowSp || 0,
       coinEarned: G.coinEarned || 0,
       coresBonus: G.coresBonus || 0, cycle: G.cycle || 1, swords: G.swords || 0,
       dmg: G.runDmg || 0, tkn: G.runTaken || 0,
@@ -2738,6 +2741,7 @@ function resumeRun(){
   /* 续局接回存档时的实际倍速，而不是 S.set.speed 里的“偏好倍速”。
      老档没有 speed 字段时仍回退到当前设置，保持兼容。 */
   var _cpSpd = cpNum(cp.speed, G.speed || 1, 0.5, 10);
+  G.slowSp = cpNum(cp.slowSp, 0, 0, 10);
   G.speed = SPEEDS.indexOf(_cpSpd) >= 0 ? _cpSpd : 1;
   applySpeedLabel();
   G.gateDoneWave = cpNum(cp.gateDoneWave, 0, 0, 2000);
