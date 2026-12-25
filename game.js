@@ -2386,7 +2386,10 @@ function waveStart(){
     toast((EN_LANG ? 'Terrain shift · ' : '地貌变化 · ') + THEME[thIdx].name);
   }
   G.waveT = 0;
-  G.bossThin = 0;
+  /* 首领预警/落地后的减杂兵窗口是战斗状态的一部分：续局重跑 waveStart 时
+     不能一律清零，否则刷新一下就把“首领波前 12 秒的减杂兵”白送掉，
+     玩家会在预警期间突然被满密度杂兵包围。续局值由 resumeRun 提前放进 _resumeBossThin。 */
+  G.bossThin = G.resuming ? Math.max(0, Math.min(12, Number(G._resumeBossThin) || 0)) : 0;
   /* 续局会重跑 waveStart；这里再补 6% 等于每刷新一次白回一次血。
      正常换波才回，读档保持存档那一刻的血量。 */
   if (!G.resuming) G.player.hp = Math.min(G.player.hpMax, G.player.hp + G.player.hpMax*0.06);
@@ -2754,6 +2757,9 @@ function resumeRun(){
   G.bountyDone = cpNum(cp.bountyDone, 0, 0, 1e6); G.expOver = cpNum(cp.expOver, 0, 0, 1e9); G.bountyRef = null;
   G.bountyWave = cpNum(cp.bountyWave, 0, 0, 2000); G.bountyPending = cpNum(cp.bountyPending, 0, 0, 2000); G.gatePending = cpNum(cp.gatePending, 0, 0, 2000); G.bossWaveDone = cpNum(cp.bossWaveDone, 0, 0, 2000); G.questWave = cpNum(cp.questWave, 0, 0, 2000);
   G.bossThin = Math.max(G.bossThin || 0, cpNum(cp.bossThin, 0, 0, 12));
+  /* waveStart 会在续局时重跑并清零 bossThin；先把存档值留一份给 waveStart 使用，
+     否则首领预警期间的减杂兵窗口刷新一次就丢失。 */
+  G._resumeBossThin = G.bossThin;
   /* 周目上限必须和 set.cycle 的 1000 一致：继续到 99 会把 100+ 周目的续局
      悄悄降回 99 周目，敌人血量/速度变低，结算页的周目也对不上 */
   G.cycle = cpNum(cp.cycle, 1, 1, 1000);
@@ -4689,7 +4695,7 @@ function addBlade(){
   G.swords = (G.swords || 0) + 1;
   burst(G.player.x, G.player.y, P.amSoft, 12, 9);
   toast(EN_LANG ? 'Flying sword acquired — it can block one hit for you'
-                : '请得飞剑 · 可替你挡下一次伤害');
+                : '获得飞剑 · 可替你挡下一次伤害');
   return true;
 }
 
@@ -5526,6 +5532,10 @@ function update(dt){
 
 /* ================= 绘制 ================= */
 var SEP_OFFS = [[1,0],[0,1],[1,1],[-1,1]];
+/* 分离网格键不能再用 kx*1024+ky：导入/手改档可以把 G.half 写到 1e5，
+   坐标除以 64 后 ky 会超过 1024，和相邻 kx 的键撞成同一格，造成错误的推挤。
+   和 GRID.gKey 一样把两个轴都偏移后放大，覆盖到 ±1e5 的世界范围。 */
+function sepKey(cx, cy){ return (cx + 1024) * 4096 + (cy + 1024); }
 /* 分离计算每帧都要建一张格子表，这里把表和桶都留着复用，只清键与长度 */
 var SEP_GRID = Object.create(null), SEP_KEYS = [], SEP_POOL = [];
 var SEP_CELLS = [], SEP_CXS = [], SEP_CYS = [];
@@ -5547,7 +5557,7 @@ function separateEnemies(){
     if (a.dead) continue;
     if (typeof a.x !== 'number' || typeof a.y !== 'number' || !isFinite(a.x) || !isFinite(a.y)) continue;
     var kx = (Math.floor(a.x / CS) + 512), ky = (Math.floor(a.y / CS) + 512);
-    var key = kx * 1024 + ky;
+    var key = sepKey(kx, ky);
     var cell = grid[key];
     if (cell){ cell.push(a); }
     else {
@@ -5565,7 +5575,7 @@ function separateEnemies(){
       for (var bi=ai+1; bi<here.length; bi++) resolvePair(here[ai], here[bi]);
     }
     for (var oi=0; oi<4; oi++){
-      var other = grid[(cx + SEP_OFFS[oi][0]) * 1024 + (cy + SEP_OFFS[oi][1])];
+      var other = grid[sepKey(cx + SEP_OFFS[oi][0], cy + SEP_OFFS[oi][1])];
       if (!other) continue;
       for (var a2=0; a2<here.length; a2++){
         for (var b2=0; b2<other.length; b2++) resolvePair(here[a2], other[b2]);
@@ -7148,7 +7158,7 @@ var _EN_MSG = {
 '周目规则：活动区已收缩，务必注意走位':'Cycle rule · arena shrank, mind your footing',
 '已满级：经验自动折成金币，磁铁不再掉落':'Max level · XP turns into coins',
 '飞剑已满 3 把':'Swords already at 3',
-'请得飞剑 · 可替你挡下一次伤害':'Sword gained · blocks one hit',
+'获得飞剑 · 可替你挡下一次伤害':'Sword gained · blocks one hit',
 '飞剑已淬锋':'Sword already sharpened',
 '先凑齐 3 把飞剑再淬锋':'Collect 3 swords first',
 '淬锋要等下一次补给站':'Sharpen at the next supply stop',
