@@ -5355,9 +5355,13 @@ function update(dt){
     toast(EN_LANG ? 'Map edge reached' : '已抵达地图边界');
     G.edgeCool = G.time + 5;
   }
-  if ((p.regen > 0 || p.regenBoost > 0) && p.hp < p.hpMax){
-    var rAmt = (p.regen + (p.regenBoost > 0 ? 2.2 : 0))*dt*(modOn('noheal') ? 0.6 : 1);
-    healPlayer(rAmt); /* healPlayer 返回的是本次回复量，不能拿来覆盖生命 */
+  if (p.regen > 0 || p.regenBoost > 0){
+    /* 临时回血加成是计时 buff：即使此刻满血也必须继续倒计时。
+       以前倒计时写在 hp<hpMax 分支里，满血时计时冻结，之后受伤还能白嫖一段回血。 */
+    if (p.hp < p.hpMax){
+      var rAmt = (p.regen + (p.regenBoost > 0 ? 2.2 : 0))*dt*(modOn('noheal') ? 0.6 : 1);
+      healPlayer(rAmt); /* healPlayer 返回的是本次回复量，不能拿来覆盖生命 */
+    }
     if (p.regenBoost > 0) p.regenBoost = Math.max(0, p.regenBoost - dt);
   }
   updateModifiers(dt);
