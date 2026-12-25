@@ -585,6 +585,9 @@ function safeCrash(why){
 }
 function safeCleanRun(){
   if (!G || G.practice || G.time < 60 || G.wave < 5) return;
+  /* 有复活机会且还没用掉的死亡不是最终结算：玩家点复活后这一局还会继续。
+     先记 clean 会让 L1/L2 靠“死一次再复活”反复恢复，和设备稳定性无关。 */
+  if (G.canRevive && !G.revived && !G.daily) return;
   SAFEQ.clean++;
   var need = 3 + SAFEQ.lv * 2;
   if (SAFEQ.lv > 0 && SAFEQ.clean >= need){
@@ -4856,7 +4859,13 @@ function updateCycleRules(dt){
   var cyc = G.cycle || 1;
   if (cyc >= 3){
     G.escortT += dt;
-    if (G.escortT > 9){ G.escortT = 0; spawnEnemy('elite'); }
+    if (G.escortT > 9){
+      G.escortT = 0;
+      /* spawnEnemy('elite') 只给 EDEF.elite 的身板，elite 标记仍为 false；
+         不补这一行，周目增援就只是“血厚的普通怪”，击杀不给精英额外星核。 */
+      var _cyE = spawnEnemy('elite');
+      if (_cyE) _cyE.elite = true;
+    }
   }
   if (cyc >= 4){
     G.meteorT2 += dt;
