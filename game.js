@@ -441,7 +441,7 @@ var MODS = [
   {id:'elite', name:'精英潮',  tip:'刷怪只出精英与重甲（开场小怪除外），击杀额外星核', k:'mix'},
   {id:'hunter',name:'追猎者',  tip:'一只杀不死的猎手持续逼近', k:'down'},
   {id:'zone',  name:'收缩毒圈', tip:'安全区不断缩小，出界持续掉血', k:'down'},
-  {id:'hold',  name:'战线守护', tip:'守住中央发生器，离场 5 秒失守并扣 25% 生命（受护甲/减伤影响，飞剑可整次挡下）', k:'mix'},
+  {id:'hold',  name:'战线守护', tip:'守住脚下发生器，离场 5 秒失守并扣 25% 生命（受护甲/减伤影响，飞剑可整次挡下）', k:'mix'},
   {id:'storm', name:'静电风暴', tip:'射速 +40%、射程 -30%、弹道随机偏转', k:'mix'},
   {id:'reso',  name:'同系共鸣', tip:'某一系强化权重翻倍，质变只需 2 张', k:'up'},
   {id:'twin',  name:'双生首领', tip:'两只弱化小首领同时出现', k:'down'},
@@ -599,7 +599,9 @@ function safeCleanRun(){
   }
 }
 function safeBootNote(){
-  if (!SAFEQ.lv) return;
+  /* 启动 900ms 后才弹：玩家可能已经点开始进局了，这时再弹“安全模式”会盖在战斗画面上，
+     看起来像开局异常提示。只在仍停留在主菜单时提示。 */
+  if (!SAFEQ.lv || !G || G.state !== 'menu') return;
   try{
     toast(EN_LANG
       ? ('Safe mode L' + SAFEQ.lv + ' · previous run ended abnormally; effects reduced. Clean runs restore it.')
@@ -1662,6 +1664,7 @@ function aimLead(e, speed){
   return Math.atan2(p.y + (p.vy||0)*t - e.y, p.x + (p.vx||0)*t - e.x);
 }
 
+var _bossUid = 0;
 function spawnBoss(){
   if (G.bossWaveDone === G.wave) return;
   var idx = (Math.floor(G.wave/5) - 1) % BDEF.length;
@@ -1674,7 +1677,9 @@ function spawnBoss(){
                                    (VHH/2 + 90) / Math.max(1e-3, Math.abs(sa))));
   var k = (1 + 0.34*(G.wave-5)) * G.diff.hpMul * 2.4
         * (1 + 0.12*Math.max(0, (G.cycle||1)-1));
-  G.bossWarn = {t:3.0, def:b, ang:ang, rad:rad, k:k};
+  /* 每次预警分配唯一编号：同一只旧首领跨波存活时，下一只同类型首领的 key 会和它相同，
+     续局只比 key 会把“新首领预警”误判成“本体已在场”而吞掉整只新首领。 */
+  G.bossWarn = {t:3.0, def:b, ang:ang, rad:rad, k:k, uid:(_bossUid = (_bossUid || 0) + 1)};
   /* 预警 3 秒 + 落地后 9 秒：首领波开场减杂兵，读完招再恢复正常密度 */
   G.bossThin = 12;
   sfx('boss');
@@ -1748,7 +1753,7 @@ function spawnBossNow(w){
     rot:0, tcd:0, timer:1.2, hurt:0, dead:false,
     boss:true, shoot:true, bossDef:b, dashT:0, dashVX:0, dashVY:0,
     dashWind:0, dashAX:0, dashAY:0,
-    phase:1, haste:1, introT:0.6
+    phase:1, haste:1, introT:0.6, uid:((w && w.uid) || (_bossUid = (_bossUid || 0) + 1))
   };
   if (modOn('bossrage')){ e.dmg *= 1.25; e.haste = (e.haste || 1) * 0.8; }
   e._baseSpd = e.spd;
@@ -2568,7 +2573,7 @@ function saveCheckpoint(persist, force){
         phase:G.boss.phase, haste:G.boss.haste, introT:G.boss.introT,
         dashT:G.boss.dashT, dashVX:G.boss.dashVX, dashVY:G.boss.dashVY,
         dashWind:G.boss.dashWind || 0, dashAX:G.boss.dashAX || 0, dashAY:G.boss.dashAY || 0,
-        baseSpd:G.boss._baseSpd
+        baseSpd:G.boss._baseSpd, uid:G.boss.uid || 0
       } : null,
       /* 旧首领跨波还活着、新首领已经顶上来时，G.boss 只指向新首领；
          旧首领不单独入档，刷新一次就白消失。这里把其余存活首领一并存下。 */
@@ -2578,7 +2583,8 @@ function saveCheckpoint(persist, force){
         return saveEnemySnapshot(e);
       }).filter(Boolean),
       bossWarn: (G.bossWarn && G.bossWarn.def) ? {
-        t:G.bossWarn.t, key:G.bossWarn.def.key, ang:G.bossWarn.ang, rad:G.bossWarn.rad, k:G.bossWarn.k
+        t:G.bossWarn.t, key:G.bossWarn.def.key, ang:G.bossWarn.ang, rad:G.bossWarn.rad, k:G.bossWarn.k,
+        uid:G.bossWarn.uid || 0
       } : null,
       /* 普通怪/精英必须入档：以前只存特殊实体，刷新续局时 waveStart 会重刷本波小怪、
          上一波还没打死的怪也一起消失，等于刷一次页面白清半屏。这里存整只怪的运行态，
@@ -3031,7 +3037,8 @@ function resumeRun(){
         phase:cpNum(cpb.phase, 1, 1, 3), haste:cpNum(cpb.haste, 1, 0.1, 10),
         introT:cpNum(cpb.introT, 0, 0, 10), dashT:cpNum(cpb.dashT, 0, 0, 100),
         dashVX:cpNum(cpb.dashVX, 0, -1e4, 1e4), dashVY:cpNum(cpb.dashVY, 0, -1e4, 1e4),
-        dashWind:cpNum(cpb.dashWind, 0, 0, 10), dashAX:cpNum(cpb.dashAX, 0, -1, 1), dashAY:cpNum(cpb.dashAY, 0, -1, 1)
+        dashWind:cpNum(cpb.dashWind, 0, 0, 10), dashAX:cpNum(cpb.dashAX, 0, -1, 1), dashAY:cpNum(cpb.dashAY, 0, -1, 1),
+        uid:cpNum(cpb.uid, 0, 0, 1e9)
       };
       if (rbe.hp > rbe.hpMax) rbe.hp = rbe.hpMax;
       rbe._baseSpd = cpNum(cpb.baseSpd, rbe.spd, 0, 1000);
@@ -3066,6 +3073,7 @@ function resumeRun(){
       xb.dashT = cpNum(xb.dashT, 0, 0, 100); xb.dashVX = cpNum(xb.dashVX, 0, -1e4, 1e4);
       xb.dashVY = cpNum(xb.dashVY, 0, -1e4, 1e4);
       xb.dashWind = cpNum(xb.dashWind, 0, 0, 10); xb.dashAX = cpNum(xb.dashAX, 0, -1, 1); xb.dashAY = cpNum(xb.dashAY, 0, -1, 1);
+      xb.uid = cpNum(xb.uid, 0, 0, 1e9);
       G.enemies.push(xb);
       if (!G.boss){ G.boss = xb; G.bossDef = xb.bossDef; }
     }
@@ -3104,10 +3112,13 @@ function resumeRun(){
     for (var wbk=0; wbk<BDEF.length; wbk++){ if (BDEF[wbk].key === cpw.key){ wbdef = BDEF[wbk]; break; } }
     /* 旧首领本体还在、且新预警就是另一只首领时，两者都恢复；
        同一只则跳过，避免同一首领被本体+预警各生成一次 */
-    if (wbdef && (!cpb || cpw.key !== cpb.key)){
+    var cpwUid = cpNum(cpw.uid, 0, 0, 1e9), cpbUid = cpNum(cpb && cpb.uid, 0, 0, 1e9);
+    /* 新档带 uid：只有同一只首领才跳过；旧档没有 uid 时退回按 key 比较，保持兼容。 */
+    if (wbdef && (!cpb || cpw.key !== cpb.key || (cpwUid && cpbUid && cpwUid !== cpbUid))){
       G.bossWarn = {
         t:cpNum(cpw.t, 3, 0, 3), def:wbdef,
-        ang:cpNum(cpw.ang, 0, -10, 10), rad:cpNum(cpw.rad, 600, 0, 1e5), k:cpNum(cpw.k, 1, 0.01, 1e6)
+        ang:cpNum(cpw.ang, 0, -10, 10), rad:cpNum(cpw.rad, 600, 0, 1e5), k:cpNum(cpw.k, 1, 0.01, 1e6),
+        uid:cpNum(cpw.uid, 0, 0, 1e9)
       };
     }
   }
@@ -3207,6 +3218,10 @@ function resumeRun(){
     var rhp = Math.min(G.player.hpMax, Math.max(1, _cph));
     if (G.player.hp > rhp) G.player.hp = rhp;
   }
+  /* 动态压力导演的 lastHp 是 newGame 里按满血初始化的；续局把玩家生命拉回存档值后，
+     如果不同步 lastHp，第一次 tenTick 会把“读档时缺的那部分血”当成 0.016 秒内掉的血，
+     harm 瞬间打满，读档后前 7 秒难度被错误地压到最低。直接对齐当前生命即可。 */
+  if (G.ten) G.ten.lastHp = G.player.hp;
   /* 本波治疗额度必须在 waveStart 之后恢复：waveStart 每波都会把额度清零，
      早于它赋值等于白写（读档后又能蹭一次满额回血） */
   G.waveHeal = cpNum(cp.waveHeal, 0, 0, 1e12);
@@ -3743,16 +3758,22 @@ function applyModifier(m){
     inst.st.spdMul = 0.8; inst.st.dmgMul = 1.35;
   }
   if (m.id === 'brittle'){
+    var _ar0 = p.armor;
     p.armor *= 0.65; p.spd *= 1.15; p.rate *= 1.1;
-    inst.st.armorMul = 0.65; inst.st.spdMul = 1.15; inst.st.rateMul = 1.1;
+    inst.st.armorMul = 0.65; inst.st.armorLoss = Math.max(0, _ar0 - p.armor);
+    inst.st.spdMul = 1.15; inst.st.rateMul = 1.1;
   }
   if (m.id === 'pact'){
+    var _hp0 = p.hpMax;
     p.dmgAdd += 0.5; p.hpMax *= 0.8; p.hp = Math.min(p.hp, p.hpMax);
-    inst.st.hpMul = 0.8; inst.st.dmgAdd = 0.5;   /* 记下来，换波要减回去 */
+    /* 记“实际被削掉多少”而不是只记 0.8：本波里再拿 +最大生命强化时，
+       换波按 hpMax/0.8 还原会把新增的那部分也乘 1.25，生命上限永久变大。 */
+    inst.st.hpMul = 0.8; inst.st.hpLoss = Math.max(0, _hp0 - p.hpMax); inst.st.dmgAdd = 0.5;
   }
   if (m.id === 'shadow'){
+    var _ar1 = p.armor;
     p.spd *= 1.35; p.armor *= 0.5;
-    inst.st.spdMul = 1.35; inst.st.armorMul = 0.5;
+    inst.st.spdMul = 1.35; inst.st.armorMul = 0.5; inst.st.armorLoss = Math.max(0, _ar1 - p.armor);
   }
   if (m.id === 'allin'){
     p.rate *= 1.6; p.dmgTake = (p.dmgTake || 1) * 1.3;
@@ -3788,19 +3809,26 @@ function endModifiers(){
       G.player.dmg /= st.dmgMul;
     }
     if (m.id === 'brittle'){
-      G.player.armor /= st.armorMul;
+      /* 护甲是加法强化：本波拿了 +护甲时，直接除以 0.65 会把新增部分也放大。
+         新档用 armorLoss 做加法还原；旧档没有该字段时退回原来的除法。 */
+      if (st.armorLoss > 0) G.player.armor += st.armorLoss;
+      else G.player.armor /= st.armorMul;
       G.player.spd /= st.spdMul;
       G.player.rate /= st.rateMul;
     }
     if (m.id === 'pact'){
-      G.player.hpMax /= st.hpMul;
+      /* 同上：最大生命有 +40/+30 这类加法强化，按 0.8 除会把本波新增上限再放大 25%。
+         新档按 hpLoss 加法归还；旧档没有该字段时退回除法。 */
+      if (st.hpLoss > 0) G.player.hpMax += st.hpLoss;
+      else G.player.hpMax /= st.hpMul;
       /* 伤害加成是异变给的，换波必须减回去，否则"血债"每波白送 +50% 永久伤害 */
       G.player.dmgAdd = Math.max(0, (G.player.dmgAdd || 0) - (st.dmgAdd || 0));
       G.player.hp = Math.min(G.player.hp, G.player.hpMax);
     }
     if (m.id === 'shadow'){
       G.player.spd /= st.spdMul;
-      G.player.armor /= st.armorMul;
+      if (st.armorLoss > 0) G.player.armor += st.armorLoss;
+      else G.player.armor /= st.armorMul;
     }
     if (m.id === 'allin'){
       G.player.rate /= st.rateMul;
@@ -3821,7 +3849,7 @@ function endModifiers(){
    之后这个异变就永久哑火（gemT 那种还会每帧都触发一次）。每个异变只校验一次。 */
 var ST_DEF = {gemT:0.55, zoneSfx:0, thunderT:1.5, phantomT:6, meteorT:2.4, huntT:0,
               rateMul:1, rngMul:1, spdMul:1, dmgMul:1, armorMul:1, hpMul:1, collectMul:1,
-              schoolBonus:1, dmgTakeMul:1, dmgAdd:0};
+              schoolBonus:1, dmgTakeMul:1, dmgAdd:0, hpLoss:0, armorLoss:0};
 /* 这些字段在换波时做除数：0/负数会把角色属性除成 Infinity 或反向，必须单独收紧 */
 var ST_POS = {rateMul:1, rngMul:1, spdMul:1, dmgMul:1, armorMul:1, hpMul:1, collectMul:1, dmgTakeMul:1};
 /* st 校验抽成函数：updateModifiers 与 endModifiers 都要用。
