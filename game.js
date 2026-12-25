@@ -10808,7 +10808,19 @@ function startRun(isDaily, dayKey, seed, keepCp){
   for (var sb=0; sb<6; sb++) spawnEnemy('grunt');
 }
 
+function safeCleanAbandon(){
+  /* 死亡时还有复活机会，gameOver 会跳过 clean 计数，等玩家决定是否复活。
+     如果玩家直接返回菜单/重开（放弃复活），这一局就算完整结束，补记一次 clean；
+     否则安全模式会永远因为“死时还有复活额度”而无法自愈。 */
+  if (G && G.state === 'over' && G.canRevive && !G.revived && !G.daily){
+    /* safeCleanRun 自己也把“还有复活额度”视为未结束；放弃复活离开时先关掉额度再记。 */
+    G.canRevive = false;
+    safeCleanRun();
+  }
+}
+
 function goHome(){
+  safeCleanAbandon();
   restoreRnd();
   releaseAwake();
   if (G && G.state !== 'menu' && (G.kills > 0 || G.time > 10)){
@@ -11147,6 +11159,7 @@ bind('btnOverDetail', function(){
 function restartRun(){
   /* 结算页的"再来一局"按钮双击会在同一帧被命中两次：第二次把刚建好的局又重置一遍 */
   if (Date.now() - (restartRun._t || 0) < 600) return;
+  safeCleanAbandon();
   restartRun._t = Date.now();
   /* 每日挑战卡着同一个种子：这时候"再来一局"应该是再来一次每日，而不是偷偷换成普通局 */
   /* 锁定商品是一次性的：每日挑战走的是另一条早退分支，以前它不清锁，
