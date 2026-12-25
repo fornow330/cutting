@@ -1362,6 +1362,14 @@ function coinAdd(v){
 }
 function rnd(a,b){ return a + Math.random()*(b-a); }
 function dist2(ax,ay,bx,by){ var dx=ax-bx, dy=ay-by; return dx*dx + dy*dy; }
+/* 数组顺序不影响表现的回收：把末尾元素补到空位再截断，O(1) 替代 splice 的整体前移。
+   只能用在倒序遍历、且末尾元素已经处理过的场景。 */
+function swapDrop(a, i){
+  var last = a.length - 1;
+  if (i < 0 || i > last) return;
+  if (i !== last) a[i] = a[last];
+  a.length = last;
+}
 /* toLocaleString 在手机上很贵且 HUD 每帧都要调用，这里手写千分位。
    HUD 里击杀、金币、DPS 每帧交替调用，单槽缓存会互相顶掉、每一帧都重算，
    改成小字典缓存（64 个后清空），多值交替时直接命中 */
@@ -5401,11 +5409,11 @@ function update(dt){
     if (G.guard && dist2(eb.x,eb.y,G.guard.x,G.guard.y) < (G.guard.r+eb.r+6)*(G.guard.r+eb.r+6)){
       guardHit(eb.dmg * 0.85);
       burst(eb.x, eb.y, '#a8d0c2', 120, 5);
-      G.ebullets.splice(i,1);
+      swapDrop(G.ebullets, i);
       continue;
     }
     if (dist2(eb.x,eb.y,p.x,p.y) < (p.r+eb.r)*(p.r+eb.r)){
-      G.ebullets.splice(i,1);
+      swapDrop(G.ebullets, i);
       /* 首领/双生小首领的弹幕要能记到具体首领，不能一律算成“远程小怪” */
       var _ebD = null;
       if (eb.bk){
@@ -5415,7 +5423,7 @@ function update(dt){
       if (damagePlayer(eb.dmg, _ebB ? 'boss' : 'shooter', _ebB)) return;
       continue;
     }
-    if (eb.life <= 0) G.ebullets.splice(i,1);
+    if (eb.life <= 0) swapDrop(G.ebullets, i);
   }
 
   /* --- 冲击波 --- */
@@ -5486,7 +5494,7 @@ function update(dt){
       gd2 = dist2(g.x, g.y, p.x, p.y);
     }
     if (gd2 < 676){
-      G.gems.splice(i,1);
+      swapDrop(G.gems, i);
       addExp(g.v);
       if (G.state !== 'playing') return;
     }
@@ -5524,12 +5532,12 @@ function update(dt){
           addExp(p.expNext);
         }
       }
-      G.pickups.splice(i,1);
+      swapDrop(G.pickups, i);
       sfx('coin');
       if (G.state !== 'playing') return;
       continue;
     }
-    if (pk.t > 12) G.pickups.splice(i,1);
+    if (pk.t > 12) swapDrop(G.pickups, i);
   }
 
   /* --- 粒子 / 数字 / 环 --- */
