@@ -1782,8 +1782,11 @@ var GRID = {cell:96, map:null, bm:null};
 function gKey(cx, cy){ return (cx + 1024) * 4096 + (cy + 1024); }
 function gridBuild(){
   var cell = GRID.cell;
-  /* 每帧新建 Map 与上百个格子数组纯属浪费，桶对象复用，只把长度清零 */
+  /* 每帧新建 Map 与上百个格子数组纯属浪费，桶对象复用，只把长度清零。
+     但无限波次里玩家会不断走进新格子，Map 的键只增不减；键太多时直接换一张新表，
+     旧表连同格子数组一起回收。 */
   var m = GRID.bm;
+  if (m && m.size > 2048){ m = GRID.bm = new Map(); }
   if (m){
     var it = m.values(), v = it.next();
     while (!v.done){ v.value.length = 0; v = it.next(); }
