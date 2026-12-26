@@ -9031,7 +9031,7 @@ var JSM = {u:0, d:0, peak:0};
   };
 })();
 
-var fpsTick = setInterval(function(){
+setInterval(function(){
   var el = document.getElementById('setFpsLine');
   if (!el || !el.offsetParent) return;
   var q = AUTOQ && AUTOQ.lv > 0 ? ('自动降档 L' + AUTOQ.lv) : '满档';
@@ -9225,7 +9225,7 @@ function pickScore(pk){
 /* 推荐标签的一句话说清理由 */
 function pickReason(pk){
   if (!pk || pk.kind === 'evo') return EN_LANG ? 'Evolve now' : '直接进化';
-  var bestGap = 99, bestName = '';
+  var bestGap = 99;
   for (var e3=0; e3<EVO.length; e3++){
     var evd3 = EVO[e3];
     if (evd3.need.indexOf(pk.def.id) < 0 || G.evoDone[evd3.id]) continue;
@@ -9233,7 +9233,7 @@ function pickReason(pk){
     for (var n3=0; n3<evd3.need.length; n3++){
       mx = Math.max(mx, evoNeed(evd3) - (G.stacks[evd3.need[n3]] || 0));
     }
-    if (mx < bestGap){ bestGap = mx; bestName = evd3.name; }
+    if (mx < bestGap){ bestGap = mx; }
   }
   if (bestGap <= 0) return EN_LANG ? 'Evolve ready' : '可进化';
   if (bestGap <= 1) return EN_LANG ? 'Evolve · 1 lv left' : '进化差1级';
