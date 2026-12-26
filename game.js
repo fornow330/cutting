@@ -7597,7 +7597,7 @@ var _EN_MSG = {
 '每日挑战':'Daily challenge', '第 1 波':'Wave 1',
 '检测到中文输入法：WASD 可能无效，请切到英文输入再移动':'Chinese IME detected · switch to English for WASD',
 '引导完成，放手打':'Guide done · go wild',
-'引导 1/3：拖动屏幕或用 WASD 移动，武器会自动瞄准最近目标':'Guide 1/3 · drag or WASD to move; weapons auto-aim',
+'引导 1/3：拖动屏幕或用 WASD 移动，武器会按当前瞄准优先级开火（顶部可切换）':'Guide 1/3 · drag or WASD to move; weapons fire by the current aim priority (top bar)',
 '引导 2/3：走到青色晶体上吸经验，升级时选一张强化':'Guide 2/3 · walk onto cyan shards for XP, pick a card on level up',
 '引导 3/3：每 5 波开一次波间商店，金币换补给':'Guide 3/3 · shop opens every 5 waves',
 '悬赏精英出现了：击杀它额外拿金币与星核':'Bounty elite: kill it for bonus coins and cores',
@@ -11187,8 +11187,8 @@ function startRun(isDaily, dayKey, seed, keepCp){
     toast(isDaily ? (EN_LANG ? 'Daily Challenge · ' + dayKey : '每日挑战 ' + dayKey)
                   : (EN_LANG ? 'Wave 1' : '第 1 波'));
     if (!S.tutorial){
-      hint(EN_LANG ? 'Guide 1/3 · drag to move or use WASD — weapons auto-aim at the nearest target'
-                   : '引导 1/3：拖动屏幕或用 WASD 移动，武器会自动瞄准最近目标', 5600);
+      hint(EN_LANG ? 'Guide 1/3 · drag to move or use WASD — weapons fire by the current aim priority (top bar)'
+                   : '引导 1/3：拖动屏幕或用 WASD 移动，武器会按当前瞄准优先级开火（顶部可切换）', 5600);
     }
   }
   for (var sb=0; sb<6; sb++) spawnEnemy('grunt');
