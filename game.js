@@ -4023,7 +4023,7 @@ function updateModifiers(dt){
           G.shake = Math.max(G.shake, 6);
           sfx('boss');
         }
-        if (me.t < -0.5) G.meteors.splice(md,1);
+        if (me.t < -0.5) swapDrop(G.meteors, md);
       }
     }
 
@@ -4072,7 +4072,7 @@ function updateModifiers(dt){
   }
   for (var zi=G.zaps.length-1; zi>=0; zi--){
     G.zaps[zi].t -= dt;
-    if (G.zaps[zi].t <= 0) G.zaps.splice(zi,1);
+    if (G.zaps[zi].t <= 0) swapDrop(G.zaps, zi);
   }
 }
 
@@ -10587,7 +10587,7 @@ function reviveRun(){
        最后白送一次全场狂暴。只清普通怪，特殊实体保留。 */
     if (!e.boss && !e.mini && !e.gate && !e.bounty && dist2(e.x,e.y,p.x,p.y) < 340*340){
       burst(e.x, e.y, e.col, 200, 8);
-      G.enemies.splice(i,1);
+      swapDrop(G.enemies, i);
     }
   }
   /* 网格里还留着刚被清掉的敌人，不置空同一帧的武器还会朝它们开火 */
