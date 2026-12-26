@@ -434,6 +434,51 @@ var SCHOOLS = {
          apply:function(p){p.shockR=(p.shockR||1)*1.6;p.auraR=(p.auraR||1)*1.6;p.regen+=0.8;}}
 };
 
+/* 每 5 波补给站里的战前契约：只在下一波生效，风险和收益都写清楚 */
+var CONTRACTS = [
+  {id:'hunt', name:'猎杀契约', nameEn:'Hunt Contract',
+   desc:'本波敌人伤害 +25%；金币 +65%，精英额外 +1 星核', descEn:'Enemy damage +25% this wave; gold +65%, elites +1 Core'},
+  {id:'harvest', name:'丰饶契约', nameEn:'Harvest Contract',
+   desc:'本波怪物更密、经验 +40%；补给掉落 +25%', descEn:'Denser enemies and +40% XP this wave; +25% supply drops'}
+];
+function contractOn(){
+  return (G && G.contract && G.contract.wave === G.wave) ? G.contract.type : null;
+}
+function contractPick(type){
+  if (!G || G.state !== 'shop') return;
+  var def = null;
+  for (var ci=0; ci<CONTRACTS.length; ci++) if (CONTRACTS[ci].id === type) def = CONTRACTS[ci];
+  if (!def) return;
+  if (G.contract && G.contract.wave === G.wave){ toast(EN_LANG ? 'A contract is already active this wave' : '本波已经签过契约'); return; }
+  G.contract = {type:type, wave:G.wave};
+  renderContract();
+  try{ saveCheckpoint(); }catch(e){}
+  toast(EN_LANG ? (def.nameEn + ' signed · this wave only') : (def.name + ' 已签 · 仅本波生效'));
+  sfx('coin');
+}
+function renderContract(){
+  var box = document.getElementById('contractBox');
+  var host = document.getElementById('contracts');
+  if (!box || !host) return;
+  /* 契约是商店里的战前选择：练习场没有商店，结算/主菜单也不该出现 */
+  if (!G || G.state !== 'shop'){ box.classList.remove('on'); return; }
+  box.classList.add('on');
+  var head = document.getElementById('contractHead');
+  if (head) head.textContent = EN_LANG ? 'PRE-WAVE CONTRACT · THIS WAVE ONLY' : '战前契约 · 本波生效';
+  var chosen = contractOn();
+  var sub = document.getElementById('contractSub');
+  if (sub) sub.textContent = chosen
+    ? (EN_LANG ? 'Signed for this wave. It ends when the wave ends.' : '本波契约已生效，换波自动结束。')
+    : (EN_LANG ? 'Choose one before entering the wave. Only one can be signed.' : '进入本波前选一项，本波只能签一份。');
+  var html = '';
+  for (var i=0; i<CONTRACTS.length; i++){
+    var c = CONTRACTS[i], on = chosen === c.id;
+    html += '<button class="contractBtn' + (on ? ' chosen' : '') + '" data-contract="' + c.id + '"' + (chosen ? ' disabled' : '') + '>'
+      + '<b>' + (EN_LANG ? c.nameEn : c.name) + (on ? (EN_LANG ? ' · SIGNED' : ' · 已签') : '') + '</b>'
+      + '<span>' + (EN_LANG ? c.descEn : c.desc) + '</span></button>';
+  }
+  host.innerHTML = html;
+}
 var MODS = [
   {id:'fog',   name:'雾潮',    tip:'视野压缩，怪物从暗处涌来', k:'down'},
   {id:'gem',   name:'结晶雨',  tip:'晶体成片落下，本波升级飞快', k:'up'},
@@ -627,6 +672,7 @@ function defaultSave(){
     set:{sfx:true, bgm:true, bgmSet:false, vib:true, vibLv:1, hand:false, fpsCap:0, quality:'high', stick:'fixed', speed:1, cycle:1, keys:'both', volHit:0.8, perf:false, shakeOff:false,
          /* 开关类默认值必须真的落进存档：缺键时 renderSettings 显示"开"，点一下 !undefined 还是"开" */
          autoPause:true, hudInfo:true, dmgSize:'auto', uiScale:1, autoQ:true,
+         aimMode:'nearest',
          autoDetail:false, takenTh:50, dhSort:0,
          /* v167：loadSave 只按这里的键回填。下面这些后期新增的设置不在默认表里，
             重启后会被丢弃：音量回到 .8、图鉴筛选/搜索词/页签复位、
@@ -910,6 +956,8 @@ function loadSave(){
   if (['both','wasd','arrow','numpad'].indexOf(S.set.keys) < 0) S.set.keys = 'both';
   /* 摇杆模式只认 fixed/float；字符串脏数据会让设置页两个状态都不亮 */
   if (S.set.stick !== 'fixed' && S.set.stick !== 'float') S.set.stick = 'fixed';
+  /* 瞄准策略只认三种；脏字符串会让按钮标签和实际目标逻辑不一致 */
+  if (['nearest','weak','boss'].indexOf(S.set.aimMode) < 0) S.set.aimMode = 'nearest';
   /* 白名单原来写的是 1.15/1.3，界面实际给的是 0.85/1/1.25，两边对不上等于没校验 */
   if (S.set.dmgSize !== 'auto'){
     var _dzs = Number(S.set.dmgSize);
@@ -1505,6 +1553,7 @@ function newGame(){
     spawnT:0.35, shockT:3.5, auraT:0, guard:null, shopBuys:0, shopRolls:0, splitQ:[],
     shake:0, hitstop:0, comboK:0, comboT:0, comboBreak:0, waveHeal:0, deathCause:'', lastSrc:'', _lastBossDef:null, _lastBossPhase:0, heartT:0, saveUsed:false, bossKills:0, breathe:false, wdmg:0, wtaken:0, runDmg:0, runTaken:0, hist:[], hellBonus:0,
     boss:null, bossDef:null,
+    contract:null, bossIntro:null, muzzle:0,
     mods:[], modState:{}, modUsed:[], hunter:null, zone:null, hold:null, meteors:[], zaps:[], coresBonus:0,
     cycle: Math.max(1, S.set.cycle || 1), theme:0, bossWarn:null,
     diff: DIFF[S.diff] || DIFF.normal,
@@ -1611,6 +1660,29 @@ function tenTick(dt, p){
   t.lv = Math.max(-1, Math.min(1, t.lv));
   t.lastHp = p.hp;
 }
+var ELITE_AFFIXES = ['shield','regen','haste','split'];
+function assignEliteAffix(e){
+  if (!e || !e.elite || e.mini || e.boss || e.affix) return;
+  var a = ELITE_AFFIXES[Math.floor(rnd(0, ELITE_AFFIXES.length))] || 'shield';
+  e.affix = a;
+  if (a === 'shield'){
+    e.shieldHp = e.shieldMax = Math.max(1, e.hpMax * 0.26);
+  } else if (a === 'regen'){
+    e.regen = Math.max(1, e.hpMax * 0.012);
+  } else if (a === 'haste'){
+    e.spd *= 1.18;
+    e._baseSpd = (typeof e._baseSpd === 'number') ? e._baseSpd * 1.18 : e.spd;
+    e._spdMod = (e._spdMod || 1) * 1.18;
+  }
+}
+function affixName(a){
+  if (a === 'shield') return EN_LANG ? 'Shielded' : '护盾';
+  if (a === 'regen') return EN_LANG ? 'Regenerating' : '再生';
+  if (a === 'haste') return EN_LANG ? 'Hastened' : '疾行';
+  if (a === 'split') return EN_LANG ? 'Splitting' : '分裂';
+  return '';
+}
+
 function spawnEnemy(type, atX, atY){
   if (G.enemies.length >= enemyCap()) return null;
   var t = EDEF[type], p = G.player;
@@ -1646,6 +1718,10 @@ function spawnEnemy(type, atX, atY){
   };
   e._baseSpd = spdBase;
   e._spdMod = spdMod;
+  /* 战前契约：只影响本波，风险与收益都落在同一批敌人/掉落上 */
+  var _con0 = contractOn();
+  if (_con0 === 'hunt') e.dmg *= 1.25;
+  /* 丰饶的经验 +40% 统一在 addGem 里乘一次；这里再乘会和掉落处叠加成 +96% */
   var hb = (G.half || CFG.world) - 26;
   e.x = clamp(e.x, -hb, hb); e.y = clamp(e.y, -hb, hb);
   G.enemies.push(e);
@@ -1765,15 +1841,18 @@ function spawnBossNow(w){
     rot:0, tcd:0, timer:1.2, hurt:0, dead:false,
     boss:true, shoot:true, bossDef:b, dashT:0, dashVX:0, dashVY:0,
     dashWind:0, dashAX:0, dashAY:0,
-    phase:1, haste:1, introT:0.6, uid:((w && w.uid) || (_bossUid = (_bossUid || 0) + 1))
+    phase:1, haste:1, introT:0.6, uid:((w && w.uid) || (_bossUid = (_bossUid || 0) + 1)),
+    wpAng:rnd(0,6.28), wpR:b.r*0.38, wpPulse:0
   };
   if (modOn('bossrage')){ e.dmg *= 1.25; e.haste = (e.haste || 1) * 0.8; }
+  if (contractOn() === 'hunt') e.dmg *= 1.25;
   e._baseSpd = e.spd;
   G.enemies.push(e);
   G.boss = e; G.bossDef = b;
   G.shake = 14;
   var bn0 = EN_LANG ? (enName('bdef', b.key) || b.name) : b.name;
   toast(EN_LANG ? (bn0 + ' appears') : (b.name + ' 出现'));
+  G.bossIntro = {name:bn0, key:b.key, t:0.9, max:0.9};
   return e;
 }
 
@@ -1805,25 +1884,26 @@ function gridBuild(){
   }
   GRID.map = m;
 }
-function nearestEnemy(x,y,range){
+function nearestEnemy(x,y,range,mode){
   /* 空场直接返回：菜单/补给波每帧都可能查询，没必要为此建一遍空间网格 */
   if (!G || !G.enemies || G.enemies.length === 0) return null;
-  var r0 = nearestEnemyCore(x,y,range);
+  var r0 = nearestEnemyCore(x,y,range,mode);
   if (r0 || nearestEnemy.allowTrain) return r0;
   /* 只有练习场才存在"被过滤掉的假人"，普通模式空场直接返回，省掉第二次全网格扫描 */
   if (!(G.practice || G.training)) return null;
   nearestEnemy.allowTrain = true;
-  var r1 = nearestEnemyCore(x,y,range);
+  var r1 = nearestEnemyCore(x,y,range,mode);
   nearestEnemy.allowTrain = false;
   return r1;
 }
-function nearestEnemyCore(x,y,range){
+function nearestEnemyCore(x,y,range,mode){
   /* 导入/手改档可能把射程写成 1e999→Infinity 或极大数：按格子半径循环会直接把页面卡死。
      正常射程上限远低于 4000，超出的一律夹回安全值 */
   range = Number(range);
   if (!isFinite(range) || range <= 0) range = 420;
   else if (range > 4000) range = 4000;
-  var best = null, bd = range*range;
+  var best = null, bestScore = Infinity, bestD = range*range;
+  var lowMode = mode === 'weak', bossMode = mode === 'boss';
   var m = GRID.map;
   if (!m){ gridBuild(); m = GRID.map; }
   var cell = GRID.cell, rc = Math.ceil(range/cell);
@@ -1837,7 +1917,18 @@ function nearestEnemyCore(x,y,range){
         if (e.dead) continue;
         if (e.training && !nearestEnemy.allowTrain) continue;
         var d = dist2(x,y,e.x,e.y);
-        if (d < bd){ bd = d; best = e; }
+        if (d > bestD) continue;
+        var score = d;
+        if (lowMode){
+          /* 残血优先：同血量时仍按距离，避免每次都在两只同血怪之间来回切换 */
+          var hr0 = (e.hpMax > 0) ? Math.max(0, e.hp / e.hpMax) : 1;
+          score = hr0 * 1e9 + d;
+        } else if (bossMode){
+          /* 首领优先，其次精英，最后普通；同类里按距离 */
+          var rank = e.boss ? 0 : (e.elite ? 1 : 2);
+          score = rank * 1e9 + d;
+        }
+        if (score < bestScore){ bestScore = score; best = e; }
       }
     }
   }
@@ -1958,12 +2049,14 @@ function fire(t){
   var bLife = (typeof p.bLife === 'number') ? p.bLife : 1.4;
   var echoOn = modOn('echo');      /* 每颗子弹都遍历一遍异变表，白烧 */
   var stormOn = modOn('storm');
+  G.muzzle = 0.11;
   for (var i=0;i<n;i++){
     if (G.bullets.length >= BUL_CAP) break;
     var a = base + (n===1 ? 0 : (-spread*(n-1)/2 + spread*i));
     if (stormOn) a += rnd(-0.06, 0.06);
     G.bullets.push({
       x:p.x+Math.cos(a)*20, y:p.y+Math.sin(a)*20,
+      sx:p.x+Math.cos(a)*20, sy:p.y+Math.sin(a)*20,
       vx:Math.cos(a)*p.pbs, vy:Math.sin(a)*p.pbs,
       r:bR, pierce:p.pierce, life:bLife, hits:[]
     });
@@ -1972,6 +2065,7 @@ function fire(t){
         var ea = a + rnd(-0.09, 0.09);
         G.bullets.push({
           x:p.x+Math.cos(ea)*20, y:p.y+Math.sin(ea)*20,
+          sx:p.x+Math.cos(ea)*20, sy:p.y+Math.sin(ea)*20,
           vx:Math.cos(ea)*p.pbs, vy:Math.sin(ea)*p.pbs,
           r:bR, pierce:p.pierce, life:bLife, hits:[]
         });
@@ -1979,6 +2073,13 @@ function fire(t){
     }
   }
   sfx('shoot');
+}
+
+/* 首领弱点：随本体旋转的亮斑，命中时伤害 +35% 并留下金色环 */
+function bossWeakPos(e){
+  var a = (e.wpAng || 0) + (DRAW_LOWQ ? 0 : (e.rot || 0) * 0.2);
+  var rr = e.r * 0.52;
+  return {x:e.x + Math.cos(a)*rr, y:e.y + Math.sin(a)*rr};
 }
 
 function distSeg2(px, py, ax, ay, bx, by){
@@ -2004,6 +2105,7 @@ var FONT_DMG_BIG = '900 18px ' + FFS;
 /* 经验晶体：落点就近合并，避免满屏碎晶 */
 var GEM_CAP = 240;
 function addGem(x, y, v, pull){
+  if (contractOn() === 'harvest') v *= 1.40;
   var arr = G.gems, best = -1, bd = 64*64;
   /* 后期每秒几百次击杀，晶体不设上限会堆到三四百颗：每颗每帧要算距离、要进合批路径。
      超限时把最老的一颗"吃掉"，经验并进新晶体，玩家不会白丢 */
@@ -2027,6 +2129,16 @@ function hitEnemy(e, dmg, big, noSplash){
   if (!G || G.state !== 'playing') return;
   if (e.dead) return;
   if (MODF.armored) dmg *= 0.75;
+  /* 精英护盾：先吃掉护盾，护盾在时伤害削减 35%，打碎后解除 */
+  if (e.affix === 'shield' && (e.shieldHp || 0) > 0){
+    var sh0 = Math.min(e.shieldHp, dmg);
+    e.shieldHp -= sh0;
+    dmg *= 0.65;
+    if (e.shieldHp <= 0){
+      e.shieldHp = 0;
+      burst(e.x, e.y, '#7fd6cb', 160, 8);
+    }
+  }
   e.hp -= dmg;
   if (e.training) e.tDmg = (e.tDmg || 0) + dmg;
   G.wdmg = (G.wdmg || 0) + dmg;
@@ -2098,6 +2210,7 @@ function killEnemy(e){
     S.monKills[e.type] = (S.monKills[e.type] || 0) + 1;
   }
   var cm = COINMUL * ((e.boss || e.gate || e.mini || e.bounty) ? 1 : tenLoot());
+  if (contractOn() === 'hunt') cm *= 1.65;
   if (e.bounty){
     G.bountyDone = (G.bountyDone || 0) + 1;
     G.bountyRef = null;
@@ -2113,13 +2226,23 @@ function killEnemy(e){
   coinAdd(((e.boss ? 20 : (e.elite ? 6 : ({tank:3, shooter:2}[e.type] || 1))) * cm));
   /* 悬赏的精英加成已在上面 bcCore 里计入，这里跳过，避免同一只怪 +2 星核 */
   if (modOn('elite') && e.elite && !e.bounty) G.coresBonus++;
-  if (modOn('split') && !e.boss && !e.elite && !e.gate && Math.random() < 0.3){
+  if (contractOn() === 'hunt' && e.elite && !e.bounty) G.coresBonus++;
+  var affixSplit = (e.affix === 'split' && !e.mini);
+  if (!e.boss && !e.gate && (affixSplit || (!e.elite && modOn('split') && Math.random() < 0.3))){
     /* 分裂怪不能当场 push：正在 for(enemies)/子弹遍历里，新增会被同一遍历立刻命中且绕过上限。记入队列，帧末 updateSpawn 统一生成。 */
     var sq = G.splitQ || (G.splitQ = []);
     /* 队列也设上限：后期一帧死几十只时不能无限堆积；每项带剩余只数，满员时留到下一帧再补 */
     if (sq.length < 120) sq.push({x: e.x, y: e.y, n: 2});
   }
   burst(e.x, e.y, e.col, e.boss ? 320 : 200, e.boss ? 34 : 9);
+  /* 击杀碎片：几片带方向的小碎屑，给“打碎了”的手感；数量硬上限防满屏堆积 */
+  if (G.parts.length < 420){
+    for (var sh0=0; sh0<(e.boss ? 10 : 4); sh0++){
+      var sa0 = Math.random()*6.28, sv0 = 40 + Math.random()*110;
+      G.parts.push({x:e.x, y:e.y, vx:Math.cos(sa0)*sv0, vy:Math.sin(sa0)*sv0 - 25,
+        life:0.42 + Math.random()*0.16, max:0.58, r:1.4 + Math.random()*1.4, col:e.col});
+    }
+  }
   G.comboK = (G.comboK || 0) + 1;
   G.comboT = 0.7;
   if (G.comboK > (G.comboBest || 0)) G.comboBest = G.comboK;
@@ -2192,6 +2315,7 @@ function killEnemy(e){
   }
 
   var dropChance = 0.055 + (G.player.luck || 0);
+  if (contractOn() === 'harvest') dropChance *= 1.25;
   if (modOn('air')) dropChance *= 2;
   if (modOn('noheal')) dropChance *= 0.3;
   if (G.breathe) dropChance *= 2;
@@ -2510,6 +2634,7 @@ function saveCheckpoint(persist, force){
   try{
     S.checkpoint = {
       wave: G.wave, waveT: G.waveT, time: G.time, kills: G.kills, coins: G.coins,
+      contract: (G.contract && G.contract.wave === G.wave) ? {type:G.contract.type, wave:G.contract.wave} : null,
       /* 当前实际倍速要入档：低帧率救援会把本局临时降到 ×1，但只存 S.set.speed 时，
          暂停/刷新后 resumeRun 又按玩家偏好接回 ×10，救援等于白做。 */
       speed: G.speed || 1,
@@ -2601,6 +2726,7 @@ function saveCheckpoint(persist, force){
         phase:G.boss.phase, haste:G.boss.haste, introT:G.boss.introT,
         dashT:G.boss.dashT, dashVX:G.boss.dashVX, dashVY:G.boss.dashVY,
         dashWind:G.boss.dashWind || 0, dashAX:G.boss.dashAX || 0, dashAY:G.boss.dashAY || 0,
+        wpAng:G.boss.wpAng || 0, wpR:G.boss.wpR || 0,
         baseSpd:G.boss._baseSpd, uid:G.boss.uid || 0
       } : null,
       /* 旧首领跨波还活着、新首领已经顶上来时，G.boss 只指向新首领；
@@ -2749,6 +2875,12 @@ function resumeRun(){
   G.ebullets = [];
   G.bullets = [];
   G.wave = cpNum(cp.wave, 1, 1, 2000) - 1;
+  var cpc0 = cpObj(cp.contract);
+  if (cpc0 && typeof cpc0.type === 'string' && cpc0.type){
+    G.contract = {type:cpc0.type, wave:cpNum(cpc0.wave, G.wave, 0, 2000)};
+  } else {
+    G.contract = null;
+  }
   /* 续局接回存档时的实际倍速，而不是 S.set.speed 里的“偏好倍速”。
      老档没有 speed 字段时仍回退到当前设置，保持兼容。 */
   var _cpSpd = cpNum(cp.speed, G.speed || 1, 0.5, 10);
@@ -3097,9 +3229,12 @@ function resumeRun(){
         introT:cpNum(cpb.introT, 0, 0, 10), dashT:cpNum(cpb.dashT, 0, 0, 100),
         dashVX:cpNum(cpb.dashVX, 0, -1e4, 1e4), dashVY:cpNum(cpb.dashVY, 0, -1e4, 1e4),
         dashWind:cpNum(cpb.dashWind, 0, 0, 10), dashAX:cpNum(cpb.dashAX, 0, -1, 1), dashAY:cpNum(cpb.dashAY, 0, -1, 1),
+        wpAng:cpNum(cpb.wpAng, 0, -1e4, 1e4), wpR:cpNum(cpb.wpR, 0, 0, 100),
         uid:cpNum(cpb.uid, 0, 0, 1e9)
       };
       if (rbe.hp > rbe.hpMax) rbe.hp = rbe.hpMax;
+      /* 旧档没有弱点字段：补齐，否则续局的首领永远没有可打击的亮斑 */
+      if (!(rbe.wpR > 0)) rbe.wpR = rbe.r * 0.38;
       rbe._baseSpd = cpNum(cpb.baseSpd, rbe.spd, 0, 1000);
       G.enemies.push(rbe); G.boss = rbe; G.bossDef = rbdef;
     }
@@ -3344,6 +3479,14 @@ function resumeRun(){
       cmob.shoot = cpBool(cmob.shoot,false) || !!(EDEF[cmob.type] && EDEF[cmob.type].shoot);
       if (cmob.shoot) cmob.shootT = cpNum(cmob.shootT, 0.8, 0.05, 1e4);
       cmob.elite = cpBool(cmob.elite,false); cmob.bounty = false;
+      if (cmob.elite && !cmob.mini){
+        if (ELITE_AFFIXES.indexOf(cmob.affix) < 0) cmob.affix = null;
+        cmob.shieldHp = cpNum(cmob.shieldHp, 0, 0, 1e12);
+        cmob.shieldMax = cpNum(cmob.shieldMax, cmob.shieldHp, 0, 1e12);
+        cmob.regen = cpNum(cmob.regen, 0, 0, 1e9);
+      } else {
+        cmob.affix = null; cmob.shieldHp = 0; cmob.regen = 0;
+      }
       G.enemies.push(cmob);
     }
     GRID.map = null;
@@ -3624,6 +3767,29 @@ function applySpeedLabel(){
   b.title = lock ? (EN_LANG
     ? (G.daily ? 'Daily runs are fixed at ×1 speed' : 'Practice is fixed at ×1 speed')
     : (G.daily ? '每日挑战固定 ×1' : '练习场固定 ×1')) : '';
+}
+
+var AIM_NAMES = {nearest:['最近','Nearest'], weak:['残血','Weakest'], boss:['首领','Boss']};
+function applyAimLabel(){
+  var b = document.getElementById('btnAim');
+  if (!b || !S || !S.set) return;
+  var m = S.set.aimMode || 'nearest';
+  var nm = AIM_NAMES[m] || AIM_NAMES.nearest;
+  b.textContent = EN_LANG ? nm[1] : nm[0];
+  b.title = EN_LANG
+    ? 'Auto-aim priority: nearest / lowest HP / boss first (tap to cycle)'
+    : '自动瞄准优先级：最近 / 残血 / 首领优先（点击切换）';
+}
+function cycleAimMode(){
+  if (!S || !S.set) return;
+  var order = ['nearest','weak','boss'];
+  var i = order.indexOf(S.set.aimMode);
+  S.set.aimMode = order[(i + 1 + order.length) % order.length];
+  applyAimLabel();
+  saveNow();
+  var nm = AIM_NAMES[S.set.aimMode];
+  toast(EN_LANG ? ('Targeting · ' + nm[1]) : ('瞄准优先级 · ' + nm[0]));
+  sfx('ui');
 }
 
 function setSpeed(v){
@@ -4118,6 +4284,8 @@ function openShop(){
      会把 state 改回 shop，结束后还能继续买补给，练习场也会被三格商店打断读数 */
   if (!G || G.state === 'shop' || G.state === 'over' || G.practice) return;
   shopWave = G.wave;
+  /* 过期契约不跨波：换到新店时上一波的风险/收益必须归零 */
+  if (G.contract && G.contract.wave !== G.wave) G.contract = null;
   G.shopRolls = 0;   /* 刷新加价按"本波"算，进新一波要清零，否则一局内永远封顶 12 */
   /* 已售锁定标记只在本店有效：买过的锁定商品在下一家店重新锁定时，
      以前会读到上一家店的 sold 记录，永远显示"已售"、怎么点都买不到。 */
@@ -4286,6 +4454,7 @@ function shopQuote(coins){
 function renderShop(){
   refreshShopPrices();
   document.getElementById('shopCoins').textContent = fmt(coinNow());
+  renderContract();
   /* 价格随购买次数和重抽次数上浮，但不告诉玩家就会觉得"怎么越来越贵" */
   var stEl = document.getElementById('shopTip');
   if (stEl){
@@ -5010,11 +5179,14 @@ function updateEnemies(dt){
   for (i=0;i<G.enemies.length;i++){
     e = G.enemies[i];
     if (e.dead) continue;
+    if (e.elite && !e.mini && !e.boss && !e.affix) assignEliteAffix(e);
+    if (e.affix === 'regen' && e.hp < e.hpMax) e.hp = Math.min(e.hpMax, e.hp + (e.regen || 0) * dt);
     if (e.hurt > 0) e.hurt -= dt;
     /* 接触伤害冷却必须按真实时间递减：以前只在“正贴着玩家/护卫”时减，
        被击退或绕开一段时间后再贴回来，冷却还停在旧值，第一次接触要白等一秒 */
     if (e.tcd > 0) e.tcd -= dt;
     e.rot += dt * (e.boss ? 0.6 : 1.6);
+    if (e.boss) e.wpAng = (e.wpAng || 0) + dt * 0.42;
 
     /* 首领入场定格：先亮一圈再动手，给玩家反应时间。
        定格期间不会移动，距离/单位向量这组 sqrt+除法等落地后再算。 */
@@ -5124,6 +5296,9 @@ function updateBullets(dt){
   /* 没子弹时不必重建 16×16 的敌人桶；飞剑若需要会自己调 bgBuild */
   if (!G.bullets.length) return;
   bgBuild();
+  var evoA = !!(G.evoDone && G.evoDone.evo_a);
+  var evoB = !!(G.evoDone && G.evoDone.evo_b);
+  var evoD = !!(G.evoDone && G.evoDone.evo_d);
   var bins = BG.bins, bc = BG.c, bn = BG.n, box = BG.ox, boy = BG.oy;
   for (i=G.bullets.length-1;i>=0;i--){
     var b = G.bullets[i];
@@ -5147,10 +5322,53 @@ function updateBullets(dt){
           var br = en.r + b.r;
           if (distSeg2(en.x, en.y, bx0, by0, b.x, b.y) < br*br){
             var crit = Math.random() < p.crit;
-            hitEnemy(en, pdmg() * (crit ? p.cmul : 1), crit);
+            var dmg0 = pdmg() * (crit ? p.cmul : 1);
+            /* 穿云弹道：飞行越远伤害越高，最多 +75% */
+            if (evoD && typeof b.sx === 'number' && typeof b.sy === 'number'){
+              var trv0 = Math.sqrt((b.x-b.sx)*(b.x-b.sx) + (b.y-b.sy)*(b.y-b.sy));
+              dmg0 *= 1 + Math.min(0.75, trv0 / 520 * 0.75);
+            }
+            /* 首领弱点：子弹落在亮斑附近时额外 35% 伤害 */
+            var weak = false;
+            if (en.boss && en.wpR){
+              var wpp = bossWeakPos(en);
+              if (dist2(wpp.x, wpp.y, b.x, b.y) < (en.wpR + b.r) * (en.wpR + b.r)){
+                weak = true;
+                dmg0 *= 1.35;
+              }
+            }
+            hitEnemy(en, dmg0, crit || weak);
             if (G.state !== 'playing') return;
-            burst(b.x, b.y, P.am, 150, crit ? 5 : 3);
+            burst(b.x, b.y, weak ? P.amSoft : P.am, 150, weak ? 7 : (crit ? 5 : 3));
             b.hits.push(en);
+            /* 湮灭弹头：穿透命中后在小范围炸一次，继承 35% 伤害 */
+            if (evoA){
+              var er0 = 78, er2 = er0*er0;
+              for (var ei0=0; ei0<G.enemies.length; ei0++){
+                var eo0 = G.enemies[ei0];
+                if (!eo0 || eo0.dead || eo0 === en) continue;
+                if (dist2(eo0.x, eo0.y, b.x, b.y) < er2) hitEnemy(eo0, dmg0*0.35, false, true);
+              }
+              G.rings.push({x:b.x, y:b.y, r:er0, col:P.amRGB, life:0.22, max:0.22});
+              if (G.state !== 'playing') return;
+            }
+            /* 散射风暴：每颗弹第一次命中时向附近另一只怪弹射 55% 伤害 */
+            if (evoB && !b.evoB){
+              b.evoB = 1;
+              var chainBest = null, chainD = 160*160;
+              for (var ei1=0; ei1<G.enemies.length; ei1++){
+                var eo1 = G.enemies[ei1];
+                if (!eo1 || eo1.dead || eo1 === en) continue;
+                if (b.hits.indexOf(eo1) >= 0) continue;
+                var cd0 = dist2(eo1.x, eo1.y, b.x, b.y);
+                if (cd0 < chainD){ chainD = cd0; chainBest = eo1; }
+              }
+              if (chainBest){
+                hitEnemy(chainBest, dmg0*0.55, false, true);
+                G.rings.push({x:chainBest.x, y:chainBest.y, r:34, col:P.amRGB, life:0.16, max:0.16});
+                if (G.state !== 'playing') return;
+              }
+            }
             if (b.pierce > 0) b.pierce--;
             else { gone = true; break; }
           }
@@ -5204,6 +5422,7 @@ function updateSpawn(dt){
     if (modOn('air')) G.spawnT *= 1.9;
     if (modOn('rush')) G.spawnT *= 1.4;
     if (modOn('siege')) G.spawnT *= 0.7;
+    if (contractOn() === 'harvest') G.spawnT *= 0.78;
     if (G.breathe) G.spawnT *= 1.9;
     /* 首领落地/预警的前 12 秒，把普通刷怪压到约一半，并停掉额外双刷与精英潮，
        给玩家留出读首领动作的空间；首领自己的召唤和双生小首领不受影响。 */
@@ -5249,6 +5468,8 @@ function update(dt){
   }
   if (G.shake > 0) G.shake = Math.max(0, G.shake - dt*40);
   if (G.flash > 0) G.flash = Math.max(0, G.flash - dt*2.6);
+  if (G.muzzle > 0) G.muzzle = Math.max(0, G.muzzle - dt);
+  if (G.bossIntro && G.bossIntro.t > 0) G.bossIntro.t = Math.max(0, G.bossIntro.t - dt);
   if (G.shakeCd > 0) G.shakeCd = Math.max(0, G.shakeCd - dt);
   if (G.state === 'playing' && G.comboT > 0){
     G.comboT -= dt;
@@ -5385,7 +5606,7 @@ function update(dt){
   G.cam.y += (ty - G.cam.y) * Math.min(1, dt*5.5);
 
   /* --- 自动开火 --- */
-  var tgt = nearestEnemy(p.x, p.y, p.rng);
+  var tgt = nearestEnemy(p.x, p.y, p.rng, S.set.aimMode || 'nearest');
   if (tgt){
     p.aim = Math.atan2(tgt.y-p.y, tgt.x-p.x);
     p.cd -= dt;
@@ -5654,6 +5875,29 @@ function resolvePair(A, B){
 }
 
 var _GRID_SKIN = null, _GRID_HX = false;
+var _atmW = -1, _atmH = -1, _atmG = null;
+/* 战场氛围：四周压暗 + 顶部冷色，只做一次全屏渐变（尺寸变化时才重建） */
+function drawAtmosphere(){
+  if (!_atmG || _atmW !== VW || _atmH !== VH){
+    _atmW = VW; _atmH = VH;
+    _atmG = ctx.createRadialGradient(VW*0.5, VH*0.48, Math.min(VW,VH)*0.18, VW*0.5, VH*0.5, Math.max(VW,VH)*0.78);
+    _atmG.addColorStop(0, 'rgba(4,12,14,0)');
+    _atmG.addColorStop(0.62, 'rgba(3,10,12,0.16)');
+    _atmG.addColorStop(1, 'rgba(2,7,9,0.46)');
+  }
+  ctx.fillStyle = _atmG;
+  ctx.fillRect(0, 0, VW, VH);
+}
+function drawAirMotes(){
+  if (DRAW_LOWQ) return;
+  ctx.fillStyle = 'rgba(216,180,92,0.10)';
+  for (var i=0;i<10;i++){
+    var mx = ((G.time*7 + i*137) % (VW + 80)) - 40;
+    var my = ((G.time*11 + i*211) % (VH + 80)) - 40 + Math.sin(G.time*1.2 + i)*8;
+    ctx.fillRect(mx, my, 1.4, 1.4);
+  }
+}
+
 function drawGrid(camX, camY){
   var step = 96;
   if (_GRID_SKIN !== SKIN){ _GRID_SKIN = SKIN; _GRID_HX = (SKIN === 'huaxia'); }
@@ -6113,6 +6357,25 @@ function drawEnemy(e){
     paintEnemy(ctx, e, col, eGlow);   /* 尺寸超 512 或首帧绘制失败，退回直接画 */
   }
 
+  /* 首领弱点与阶段光环：回到世界坐标画，避免跟着本体旋转变成斜椭圆 */
+  if (e.boss && e.wpR){
+    camReset();
+    var wpv = bossWeakPos(e);
+    var wpr = e.wpR * (1 + Math.sin(G.time*5 + (e.uid || 0))*0.08);
+    ctx.fillStyle = 'rgba(240,201,106,0.18)';
+    ctx.beginPath(); ctx.arc(wpv.x, wpv.y, wpr*2.2, 0, 6.28); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,230,170,0.82)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(wpv.x, wpv.y, wpr, 0, 6.28); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,244,210,0.9)';
+    ctx.beginPath(); ctx.arc(wpv.x, wpv.y, Math.max(2, wpr*0.34), 0, 6.28); ctx.fill();
+    if ((e.phase || 1) >= 2){
+      ctx.strokeStyle = 'rgba(255,106,74,' + (0.16 + Math.sin(G.time*3)*0.06).toFixed(3) + ')';
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(e.x, e.y, e.r*1.38, 0, 6.28); ctx.stroke();
+    }
+  }
+
   /* 冲锋预警：只在这 0.7 秒画一次，不进入每帧烘焙精灵；低画质也保留，
      因为这是可读性而不是特效。 */
   if (e.boss && (e.dashWind || 0) > 0){
@@ -6145,6 +6408,19 @@ function drawEnemy(e){
       ctx.strokeStyle = P.rgba(P.amRGB,0.35);
       ctx.lineWidth = 2;
       ctx.stroke();
+      /* 精英词缀：护盾青色厚环、再生绿色点、疾行橙色箭头、分裂紫色双环 */
+      if (e.affix && !e.mini){
+        var afc = e.affix === 'shield' ? '127,214,203' : (e.affix === 'regen' ? '126,219,138' : (e.affix === 'haste' ? '255,177,92' : '199,155,255'));
+        ctx.strokeStyle = P.rgba(afc, 0.62);
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r*1.72 + (e.affix === 'shield' && e.shieldHp > 0 ? 2.5 : 0), 0, 6.28);
+        ctx.stroke();
+        ctx.fillStyle = P.rgba(afc, 0.82);
+        ctx.beginPath();
+        ctx.arc(e.x + e.r*0.85, e.y - e.r*1.7, 3.2, 0, 6.28);
+        ctx.fill();
+      }
     }
     if (e.training){
       ctx.textAlign = 'center';
@@ -6159,6 +6435,17 @@ function drawEnemy(e){
     var grp = e.boss ? _barB : (e.elite ? _barE : _barD);
     grp.push(e.x - bw/2, e.y - e.r - 12, bw, Math.max(0, e.hp/e.hpMax));
   }
+}
+
+function drawMuzzle(){
+  if (!(G && G.muzzle > 0) || !G.player) return;
+  var p = G.player, a = p.aim;
+  var mx = p.x + Math.cos(a) * 23, my = p.y + Math.sin(a) * 23;
+  var q = Math.max(0, Math.min(1, G.muzzle / 0.11));
+  ctx.fillStyle = 'rgba(255,224,150,' + (0.5*q).toFixed(3) + ')';
+  ctx.beginPath(); ctx.arc(mx, my, 4 + q*4, 0, 6.28); ctx.fill();
+  ctx.fillStyle = 'rgba(255,248,220,' + (0.9*q).toFixed(3) + ')';
+  ctx.beginPath(); ctx.arc(mx, my, 2 + q*2.4, 0, 6.28); ctx.fill();
 }
 
 function drawPlayer(){
@@ -6203,12 +6490,32 @@ function drawPlayer(){
     ctx.strokeStyle = P.red; ctx.lineWidth = 1.8;
     ctx.beginPath(); ctx.moveTo(0,8); ctx.quadraticCurveTo(5,13,3,19); ctx.stroke();
   } else {
+    var evA0 = !!(G.evoDone && G.evoDone.evo_a);
+    var evB0 = !!(G.evoDone && G.evoDone.evo_b);
+    var evD0 = !!(G.evoDone && G.evoDone.evo_d);
+    var nose0 = evD0 ? -27 : -20;
     ctx.beginPath();
-    ctx.moveTo(0,-20); ctx.lineTo(13,12); ctx.lineTo(0,6); ctx.lineTo(-13,12);
+    ctx.moveTo(0,nose0); ctx.lineTo(13,12); ctx.lineTo(0,6); ctx.lineTo(-13,12);
     ctx.closePath();
     ctx.fillStyle = p.color;
     ctx.fill();
     ctx.strokeStyle = P.ink; ctx.lineWidth = 1.6; ctx.stroke();
+    /* 武器随进化改外形：湮灭弹头加金色尖芯，散射风暴加双翼，穿云弹道加长枪管 */
+    if (evD0){
+      ctx.strokeStyle = P.rgba(P.amRGB,0.75); ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(0,nose0+2); ctx.lineTo(0,nose0-7); ctx.stroke();
+      ctx.fillStyle = 'rgba(240,201,106,0.9)';
+      ctx.beginPath(); ctx.arc(0,nose0-9,2.1,0,6.28); ctx.fill();
+    }
+    if (evB0){
+      ctx.fillStyle = 'rgba(216,180,92,0.45)';
+      ctx.beginPath(); ctx.moveTo(-13,12); ctx.lineTo(-22,10); ctx.lineTo(-13,5); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(13,12); ctx.lineTo(22,10); ctx.lineTo(13,5); ctx.closePath(); ctx.fill();
+    }
+    if (evA0){
+      ctx.fillStyle = 'rgba(255,224,150,0.95)';
+      ctx.beginPath(); ctx.moveTo(0,nose0+4); ctx.lineTo(4.2,-6); ctx.lineTo(-4.2,-6); ctx.closePath(); ctx.fill();
+    }
   }
   ctx.globalAlpha = 1;
   ctx.restore();
@@ -6885,6 +7192,8 @@ function draw(){
     var th0 = THEME[G.theme || 0];
     if (th0){ ctx.fillStyle = th0.tint; ctx.fillRect(0, 0, VW, VH); }
   }
+  drawAtmosphere();
+  drawAirMotes();
 
   var sh = (G.shake > 0 && !(S.set && S.set.shakeOff)) ? G.shake * 0.5 : 0;
   /* 抖动不该消耗每日种子随机，否则帧率越高消耗越多，榜单结果跟着变 */
@@ -7039,6 +7348,15 @@ function draw(){
   for (i=0;i<G.bullets.length;i++){
     var b = G.bullets[i];
     if (Math.abs(b.x-camX) > VW/2+60 || Math.abs(b.y-camY) > VH/2+60) continue;
+    /* 弹道拖尾：子弹不多时叠一小段尾线，满屏弹时自动关闭 */
+    if (!DRAW_LOWQ && G.bullets.length < 90){
+      ctx.strokeStyle = P.rgba(P.amRGB, 0.20);
+      ctx.lineWidth = Math.max(1, b.r*0.55);
+      ctx.beginPath();
+      ctx.moveTo(b.x - b.vx*0.026, b.y - b.vy*0.026);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
     var bspr = bulletSprite(b.r, SKIN);
     if (bspr){
       var ban = Math.atan2(b.vy, b.vx), bc = Math.cos(ban), bsn = Math.sin(ban);
@@ -7074,6 +7392,7 @@ function draw(){
   camReset();   /* 子弹逐颗改过矩阵，画角色前必须还原成世界变换 */
 
   drawPlayer();
+  drawMuzzle();
   drawSwords();
   drawGuard();
   drawHunter();
@@ -7138,6 +7457,33 @@ function draw(){
     ctx.fillRect(0, 0, VW, VH);
   }
   drawHud();
+  drawBossIntro();
+}
+
+/* 首领登场卡：0.9 秒，只画一次名字与阶段提示；不参与每帧 HUD 字体缓存 */
+function drawBossIntro(){
+  var bi = G && G.bossIntro;
+  if (!bi || bi.t <= 0 || G.state === 'menu') return;
+  var q = Math.max(0, Math.min(1, bi.t / (bi.max || 0.9)));
+  var a = Math.min(1, (1 - q) * 1.7) * Math.min(1, q * 3.2);
+  var cx = VW/2, cy = Math.max(84, VH*0.17);
+  var w = Math.min(VW*0.72, 520);
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(5,12,13,0.72)';
+  ctx.fillRect(cx-w/2, cy-30, w, 62);
+  ctx.strokeStyle = 'rgba(216,180,92,0.45)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(cx-w/2, cy-30); ctx.lineTo(cx+w/2, cy-30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx-w/2, cy+32); ctx.lineTo(cx+w/2, cy+32); ctx.stroke();
+  ctx.fillStyle = '#e8c87c';
+  ctx.font = '900 ' + Math.round(Math.max(20, Math.min(32, VW*0.065))) + 'px "Noto Serif SC","Songti SC","STSong",serif';
+  ctx.fillText(bi.name || '', cx, cy + 4);
+  ctx.fillStyle = 'rgba(223,233,230,0.62)';
+  ctx.font = '600 ' + Math.round(Math.max(10, Math.min(13, VW*0.029))) + 'px ' + FFS;
+  ctx.fillText(EN_LANG ? 'WEAK POINT EXPOSED · 1.35× DAMAGE' : '弱点暴露 · 命中亮斑 1.35 倍伤害', cx, cy + 23);
+  ctx.restore();
 }
 
 /* 低血红晕只画四边渐变（全屏 alpha 混合在移动端最贵）；渐变按尺寸缓存，尺寸/DPR 变了才重建，否则交界线露馅。 */
@@ -9251,6 +9597,8 @@ function renderPicks(picks){
   for (var c=0;c<picks.length;c++){
     var pk = picks[c], def = pk.def;
     var isEvo = pk.kind === 'evo';
+    var gl = isEvo ? '进' : (def.school === 'blast' ? '爆' : (def.school === 'field' ? '域' : '弹'));
+    var schCls = isEvo ? '' : (' school-' + (def.school || 'ball'));
     var stackTxt;
     if (isEvo){
       var pair = [];
@@ -9284,8 +9632,9 @@ function renderPicks(picks){
         }
       }
     }
-    html += '<button class="card' + (isEvo ? ' evo' : '') + (def.rare ? ' rare' : '') + '" data-i="' + c + '">'
+    html += '<button class="card' + (isEvo ? ' evo' : '') + (def.rare ? ' rare' : '') + schCls + '" data-i="' + c + '">'
       + '<span class="idx">' + (c+1) + '</span>'
+      + '<span class="glyph">' + gl + '</span>'
       + (c === bestIdx ? '<span class="rec">' + (EN_LANG ? 'TOP' : '推荐') + '</span>' : '')
       + '<div class="stack">' + stackTxt + '</div>'
       + '<h3>' + (def.rare ? '<span class="rTag">' + (EN_LANG ? 'RARE' : '稀有') + '</span>' : '') + def.name + (c === bestIdx ? ' <span class="recTag">' + recTxt + '</span>' : '') + '</h3>'
@@ -11403,7 +11752,9 @@ bind('btnHome', function(){
 bind('btnRevive', reviveRun);
 bind('btnPause', togglePause);
 bind('btnSpeed', function(){ cycleSpeed(1); });
+bind('btnAim', cycleAimMode);
 applySpeedLabel();
+applyAimLabel();
 bind('btnQuit', function(){
   /* 只有主线局才清续局点：每日挑战本来就不该动主线存档 */
   /* persist 这个函数根本不存在，ReferenceError 会被 catch 吞掉，导致续局点只清了内存、没落盘 */
@@ -12096,6 +12447,11 @@ document.getElementById('buildList').addEventListener('click', function(ev){
   G.coins -= sp; renderShop();
   /* 飞剑也是商店交易：不立刻落档，买完刷新会连金币带剑一起回滚 */
   try{ saveCheckpoint(); }catch(e){}
+});
+document.getElementById('contracts').addEventListener('click', function(ev){
+  var t = ev.target.closest ? ev.target.closest('[data-contract]') : null;
+  if (!t) return;
+  contractPick(t.getAttribute('data-contract'));
 });
 document.getElementById('shopList').addEventListener('click', function(ev){
   if (!G || G.state !== 'shop') return;
