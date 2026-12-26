@@ -403,13 +403,13 @@ var UPG = [
 
 /* 双卡合成进化：两张卡各达到 req 级后必定出现 */
 var EVO = [
-  {id:'evo_a', name:'湮灭弹头', need:['dmg','crit'],  req:3, desc:'重型弹头 + 弱点洞察 → 伤害 +60%，暴击率 +15%、暴击伤害 +20%',
+  {id:'evo_a', name:'湮灭弹头', need:['dmg','crit'],  req:3, desc:'重型弹头 + 弱点洞察 → 伤害 +60%，暴击率 +15%、暴击伤害 +20%；命中后 78 范围爆炸 35%',
    apply:function(p){p.dmgAdd+=0.6;p.crit+=0.15;p.cmul+=0.2;}},
-  {id:'evo_b', name:'散射风暴', need:['shot','pierce'], req:3, desc:'多管齐射 + 穿甲弹芯 → 弹丸 +2，穿透 +2',
+  {id:'evo_b', name:'散射风暴', need:['shot','pierce'], req:3, desc:'多管齐射 + 穿甲弹芯 → 弹丸 +2，穿透 +2；每颗弹首次命中弹射一次 55%',
    apply:function(p){p.shots+=2;p.pierce+=2;}},
   {id:'evo_c', name:'领域超载', need:['shock','aura'], req:3, desc:'冲击发生器 + 灼烧领域 → 范围翻倍，伤害 +40%',
    apply:function(p){p.dmg*=1.4;p.shockR=(p.shockR||1)*2;p.auraR=(p.auraR||1)*2;}},
-  {id:'evo_d', name:'穿云弹道', need:['range','rate'], req:3, desc:'远距校准 + 快速扳机 → 射程 +30%，弹速 +25%，射速 +30%',
+  {id:'evo_d', name:'穿云弹道', need:['range','rate'], req:3, desc:'远距校准 + 快速扳机 → 射程 +30%，弹速 +25%，射速 +30%；飞得越远伤害最高 +75%',
    apply:function(p){p.rng*=1.3;p.pbs*=1.25;p.rate*=1.3;}},
   {id:'evo_e', name:'钢铁壁垒', need:['hp','armor'],  req:3, desc:'强化装甲 + 复合涂层 → 上限 +60，减伤 +12%',
    apply:function(p){p.hpMax+=60;p.hp+=60;p.armor+=0.12;}},
@@ -2129,11 +2129,16 @@ function hitEnemy(e, dmg, big, noSplash){
   if (!G || G.state !== 'playing') return;
   if (e.dead) return;
   if (MODF.armored) dmg *= 0.75;
-  /* 精英护盾：先吃掉护盾，护盾在时伤害削减 35%，打碎后解除 */
+  /* 精英护盾：护盾值先吃掉伤害，剩余部分在护盾未破时再削 35%。
+     旧实现只扣盾值、不把吃掉的伤害从 dmg 里减掉，等于盾在时白送 35% 减伤，
+     破盾后同一发又打满血，盾值形同虚设 */
+  var shieldAbs = 0;
   if (e.affix === 'shield' && (e.shieldHp || 0) > 0){
     var sh0 = Math.min(e.shieldHp, dmg);
     e.shieldHp -= sh0;
-    dmg *= 0.65;
+    dmg -= sh0;
+    shieldAbs = sh0;
+    if (dmg > 0) dmg *= 0.65;
     if (e.shieldHp <= 0){
       e.shieldHp = 0;
       burst(e.x, e.y, '#7fd6cb', 160, 8);
@@ -2141,8 +2146,10 @@ function hitEnemy(e, dmg, big, noSplash){
   }
   e.hp -= dmg;
   if (e.training) e.tDmg = (e.tDmg || 0) + dmg;
-  G.wdmg = (G.wdmg || 0) + dmg;
-  G.runDmg = (G.runDmg || 0) + dmg;
+  /* 打在护盾上的伤害也是实际输出：只统计扣血会让护盾精英把 DPS 读数压低 */
+  var _dealt = dmg + shieldAbs;
+  G.wdmg = (G.wdmg || 0) + _dealt;
+  G.runDmg = (G.runDmg || 0) + _dealt;
   if (e.boss && !e.dead){
     var ratio = e.hp / e.hpMax;
     var want = ratio <= 0.15 ? 3 : (ratio <= 0.4 ? 2 : 1);
@@ -3484,6 +3491,12 @@ function resumeRun(){
         cmob.shieldHp = cpNum(cmob.shieldHp, 0, 0, 1e12);
         cmob.shieldMax = cpNum(cmob.shieldMax, cmob.shieldHp, 0, 1e12);
         cmob.regen = cpNum(cmob.regen, 0, 0, 1e9);
+        /* 老档/半截档只存了词缀名没存数值：补回该词缀的基准量，
+           否则续局后 护盾/再生 精英挂着词缀却完全没有效果 */
+        if (cmob.affix === 'shield' && !(cmob.shieldMax > 0)){
+          cmob.shieldHp = cmob.shieldMax = Math.max(1, cmob.hpMax * 0.26);
+        }
+        if (cmob.affix === 'regen' && !(cmob.regen > 0)) cmob.regen = Math.max(1, cmob.hpMax * 0.012);
       } else {
         cmob.affix = null; cmob.shieldHp = 0; cmob.regen = 0;
       }
@@ -5891,11 +5904,14 @@ function drawAtmosphere(){
 function drawAirMotes(){
   if (DRAW_LOWQ) return;
   ctx.fillStyle = 'rgba(216,180,92,0.10)';
+  /* 10 颗尘埃合成一条 path 一次 fill：原来 10 次 fillRect 在 DPR=2 时要跑 10 次栅格化 */
+  ctx.beginPath();
   for (var i=0;i<10;i++){
     var mx = ((G.time*7 + i*137) % (VW + 80)) - 40;
     var my = ((G.time*11 + i*211) % (VH + 80)) - 40 + Math.sin(G.time*1.2 + i)*8;
-    ctx.fillRect(mx, my, 1.4, 1.4);
+    ctx.rect(mx, my, 1.4, 1.4);
   }
+  ctx.fill();
 }
 
 function drawGrid(camX, camY){
@@ -7463,7 +7479,7 @@ function draw(){
 /* 首领登场卡：0.9 秒，只画一次名字与阶段提示；不参与每帧 HUD 字体缓存 */
 function drawBossIntro(){
   var bi = G && G.bossIntro;
-  if (!bi || bi.t <= 0 || G.state === 'menu') return;
+  if (!bi || bi.t <= 0 || (G.state !== 'playing' && G.state !== 'paused')) return;
   var q = Math.max(0, Math.min(1, bi.t / (bi.max || 0.9)));
   var a = Math.min(1, (1 - q) * 1.7) * Math.min(1, q * 3.2);
   var cx = VW/2, cy = Math.max(84, VH*0.17);
@@ -8858,10 +8874,17 @@ function renderCodex(){
   }
   for (var k=0;k<BDEF.length;k++){
     var b = BDEF[k];
-    html += cardHTML('codex', (EN_LANG ? 'Boss · ' : '首领·') + b.name, b.desc, {col: b.col, zh: b._zh || b.name,
+    var bdesc = b.desc + (EN_LANG ? ' · Weak point: the gold spot takes 1.35× damage.'
+                                  : ' · 弱点：金色亮斑受到 1.35 倍伤害。');
+    html += cardHTML('codex', (EN_LANG ? 'Boss · ' : '首领·') + b.name, bdesc, {col: b.col, zh: b._zh || b.name,
       en: enName('bdef', b.key)});
   }
   html += '</div>';
+  /* 精英词缀在图鉴里给出可读说明：只靠外圈颜色，新玩家无法判断护盾/再生/疾行/分裂 */
+  html += '<p class="sub" style="font-size:11px;line-height:1.6;margin:8px 2px 0">'
+    + (EN_LANG ? 'Elite Brutes may carry one affix: Shield (absorbs damage first), Regen, Haste or Split.'
+               : '精英暴徒可能携带一种词缀：护盾（先吸收伤害）、再生、疾行、分裂。')
+    + '</p>';
   document.getElementById('codexList').innerHTML = html;
   var cx = document.getElementById('codexList');
   if (cx && !cx._bound){
@@ -9597,8 +9620,9 @@ function renderPicks(picks){
   for (var c=0;c<picks.length;c++){
     var pk = picks[c], def = pk.def;
     var isEvo = pk.kind === 'evo';
-    var gl = isEvo ? '进' : (def.school === 'blast' ? '爆' : (def.school === 'field' ? '域' : '弹'));
-    var schCls = isEvo ? '' : (' school-' + (def.school || 'ball'));
+    var gl = isEvo ? '进' : (def.school === 'blast' ? '爆' : (def.school === 'field' ? '域' : (def.school === 'ball' ? '弹' : '装')));
+    /* 无学派的功能卡不再套弹道系青色边框：那会让护甲/治疗看起来像弹道强化 */
+    var schCls = (isEvo || !def.school) ? '' : (' school-' + def.school);
     var stackTxt;
     if (isEvo){
       var pair = [];
@@ -11909,14 +11933,14 @@ function importSaveObject(obj){
       }
       throw e;
     }
-    loadSave(); saveNow(); renderMenu(); renderSettings();
-    try{ applyHand(); applySpeedLabel(); resize(); }catch(e){}
+    loadSave(); saveNow(); renderMenu(); renderSettings(); applyAimLabel();
+    try{ applyHand(); applySpeedLabel(); applyAimLabel(); resize(); }catch(e){}
     try{ checkAch(); renderCodex(); }catch(e){}
     return 'partial';
   }
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(obj)); } catch(e){ throw e; }
   loadSave(); saveNow(); applySkin(); renderMenu(); renderSettings(); renderCodex();
-  try{ applyHand(); applySpeedLabel(); resize(); bgmApply(); }catch(e){}
+  try{ applyHand(); applySpeedLabel(); applyAimLabel(); resize(); bgmApply(); }catch(e){}
   try{ checkAch(); }catch(e){}
   return 'full';
 }
@@ -11959,7 +11983,7 @@ function applyAchievementMerge(achObj){
     if (_prevAchMergeSnap){ try{ S = JSON.parse(_prevAchMergeSnap); }catch(_e2){} }
     throw e;
   }
-  loadSave(); saveNow(); renderMenu(); renderSettings();
+  loadSave(); saveNow(); renderMenu(); renderSettings(); applyAimLabel();
   try{ checkAch(); renderCodex(); }catch(e){}
   var _coreGain = (S.core || 0) - _coreBefore;
   toast(EN_LANG
@@ -12233,7 +12257,7 @@ renderSettings(); renderMenu(); sfx('ui');
     if (window.confirm(EN_LANG ? 'Clear all save data? Cores, upgrades and survivor unlocks will be lost.'
                                : '确定清除全部存档？星核、强化、角色解锁都会丢失。')){
       try{ localStorage.removeItem(SAVE_KEY); }catch(e){}
-      loadSave(); saveNow(); applySkin(); renderMenu(); renderSettings();
+      loadSave(); saveNow(); applySkin(); renderMenu(); renderSettings(); applySpeedLabel(); applyAimLabel();
       /* v77：清档把 AUTOQ 档位清了，但画布不会自己重排，仍停在降档的 312×675；
          补一次 resize 才会回到满分辨率 */
       try{ resize(); }catch(e){}
@@ -12662,7 +12686,7 @@ window.addEventListener('orientationchange', function(){
 loadSave();
 /* 读档前 applyHand/resize 只能拿到默认存档：用户存过的单手布局、低画质、省电、倍率缩放
    在启动时不会生效，要等下一次 resize 才突然变。读档后补一次应用。 */
-try{ applyHand(); applySpeedLabel(); resize(); }catch(e){}
+try{ applyHand(); applySpeedLabel(); applyAimLabel(); resize(); }catch(e){}
 try{ checkAch(true); }catch(e){}
 try{
   var achFloor = 0;
