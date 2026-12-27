@@ -2896,6 +2896,9 @@ function resumeRun(){
   G.slowSp = cpNum(cp.slowSp, 0, 0, 10);
   G.speed = SPEEDS.indexOf(_cpSpd) >= 0 ? _cpSpd : 1;
   applySpeedLabel();
+  /* 续局也要把瞄准按钮同步回当前设置：从主菜单续局、导入存档或改过设置时，
+     按钮可能还停在上一局/上一语言的文案 */
+  applyAimLabel();
   G.gateDoneWave = cpNum(cp.gateDoneWave, 0, 0, 2000);
   G.shopDoneWave = cpNum(cp.shopDoneWave, 0, 0, 2000);
   /* 存档停在商店界面时，waveStart 不能因为 shopDoneWave 还是旧值就再 openShop 一次：
