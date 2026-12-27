@@ -2138,7 +2138,9 @@ function hitEnemy(e, dmg, big, noSplash){
     e.shieldHp -= sh0;
     dmg -= sh0;
     shieldAbs = sh0;
-    if (dmg > 0) dmg *= 0.65;
+    /* 只有护盾仍未破时，穿过护盾的剩余伤害才减伤；破盾这一击按全额结算，
+       否则破盾瞬间盾已经归零却还额外吃 35% 减伤，和护盾描述不一致 */
+    if (e.shieldHp > 0 && dmg > 0) dmg *= 0.65;
     if (e.shieldHp <= 0){
       e.shieldHp = 0;
       burst(e.x, e.y, '#7fd6cb', 160, 8);
