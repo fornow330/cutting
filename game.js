@@ -6661,8 +6661,10 @@ function drawHud(){
   var waveTxt = EN_LANG ? ('Wave ' + G.wave) : ('第 ' + G.wave + ' 波');
   var waveSize = VW < 380 ? 12 : (G.wave >= 1000 ? 13 : 15);
   if (VW < 380) waveTxt = EN_LANG ? ('W' + G.wave) : ('第' + G.wave + '波');
-  /* 宽屏按钮离得远，波次贴到最右侧会显得偏；把右边界夹在“屏幕中线右侧一点”和“倍速按钮左侧”之间 */
-  var waveRight = Math.min(VW/2 + F(44), hudSpeedLeft() - F(8));
+  /* 宽屏按钮离得远，波次贴到最右侧会显得偏；把右边界夹在“屏幕中线右侧一点”和“倍速按钮左侧”之间。
+     单手模式下按钮在底部，不能拿底部按钮当顶部避让基准，否则波次会被推到角色名旁边。 */
+  var _waveEdge = document.body.classList.contains('handmode') ? (VW - F(12)) : (hudSpeedLeft() - F(8));
+  var waveRight = Math.min(VW/2 + F(44), _waveEdge);
   ctx.textAlign = 'right';
   useF(FN(900,waveSize));
   ctx.fillStyle = P.am;
