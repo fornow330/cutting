@@ -6548,6 +6548,18 @@ function drawPlayer(){
 }
 
 var _HFS = Object.create(null), _HFK = -1;
+var _hudSpeedL = -1, _hudSpeedVW = -1;
+function hudSpeedLeft(){
+  /* 倍速按钮是右对齐的，宽度随字号/屏宽变；实测一次后按 VW 缓存，避免每帧读布局 */
+  if (_hudSpeedVW !== VW || _hudSpeedL <= 0){
+    try{
+      var b = document.getElementById('btnSpeed');
+      var r = b && b.getBoundingClientRect();
+      if (r && r.width > 0){ _hudSpeedL = r.left; _hudSpeedVW = VW; }
+    }catch(e){}
+  }
+  return _hudSpeedL > 0 ? _hudSpeedL : (VW - 150);
+}
 function drawHud(){
   /* 主菜单/结算等非战斗界面不画战斗 HUD：以前菜单背后还挂着 Lv1、Wave 1、Pause，
      玩家会误以为已经开局，甚至以为“属性选择”提前弹出来了。 */
@@ -6644,10 +6656,16 @@ function drawHud(){
     }
   }
 
-  ctx.textAlign = 'center';
-  useF(FN(900,16));
+  /* 右上角三个按钮从屏幕右侧压进来，画布中央的波次文字在 414 宽也会被 ×1 盖住末位。
+     改为右对齐贴住倍速按钮左侧，窄屏再用短标签；这样任何宽度都不会被按钮吃掉。 */
+  var waveTxt = EN_LANG ? ('Wave ' + G.wave) : ('第 ' + G.wave + ' 波');
+  var waveSize = VW < 380 ? 12 : (G.wave >= 1000 ? 13 : 15);
+  if (VW < 380) waveTxt = EN_LANG ? ('W' + G.wave) : ('第' + G.wave + '波');
+  var waveRight = hudSpeedLeft() - F(8);
+  ctx.textAlign = 'right';
+  useF(FN(900,waveSize));
   ctx.fillStyle = P.am;
-  ctx.fillText(EN_LANG ? ('Wave ' + G.wave) : ('第 ' + G.wave + ' 波'), VW/2, F(31));
+  ctx.fillText(waveTxt, waveRight, F(31));
   useF(FN(700,12));
   var pillW = Math.round(Math.min(F(190), HWW*0.66)), pillH = F(17);
   var pillX = VW/2 - pillW/2, pillY = F(58);
