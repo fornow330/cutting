@@ -27,6 +27,16 @@
     .codexSearch::placeholder{color:rgba(234,223,196,.34)}
     .tabs button{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:7px 6px;border-radius:9px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04);color:#bdae90;font-size:12px;font-weight:700}
     html[lang="en"] .tabs button{font-size:10.5px;padding:7px 3px;letter-spacing:-.2px}
+    /* 5 个页签在窄屏挤成一行时，Enemies / Achievements 会被截成 En... / Ach...。
+       380-400 以下两列，401-520 三列，521 以上才回到一行 5 个；每格都够放完整词和数量。 */
+    @media (max-width:400px){
+      .tabs button{flex:0 0 calc(50% - 3px)}
+      html[lang="en"] .tabs button{font-size:10.5px;padding:7px 6px}
+    }
+    @media (min-width:401px) and (max-width:600px){
+      .tabs button{flex:0 0 calc(33.333% - 4px)}
+      html[lang="en"] .tabs button{font-size:10.5px;padding:7px 6px}
+    }
     .tabs button.on{background:rgba(200,162,78,.16);border-color:rgba(200,162,78,.5);color:#c8a24e}
     .mini-btn{font-size:12px;padding:8px 12px;min-height:0}
     .qbox{margin-top:6px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04);font-size:11px;line-height:1.45}
