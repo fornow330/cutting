@@ -257,11 +257,18 @@ kbd{display:inline-block;min-width:1.35em;padding:1px 5px;margin:0 2px;border:1p
 }
 
 .statgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:18px 0 4px}
-.stat{border:1px solid rgba(143,166,160,.16);border-radius:10px;padding:11px 13px;background:rgba(255,255,255,.02)}
+.stat{border:1px solid rgba(143,166,160,.16);border-radius:10px;padding:11px 13px;background:rgba(255,255,255,.02);min-width:0}
 .stat .k{font-size:11px;letter-spacing:2px;color:var(--dim)}
 .statnote{font-size:11.5px;line-height:1.6;color:var(--dim);margin:-1px 0 10px}
-.stat .v{font-size:24px;font-weight:900;color:var(--am);font-variant-numeric:tabular-nums;line-height:1.3}
+.stat .v{font-size:clamp(17px,6vw,24px);font-weight:900;color:var(--am);font-variant-numeric:tabular-nums;line-height:1.3;overflow-wrap:anywhere}
 .stat .u{font-size:12px;color:var(--dim);margin-left:3px;font-weight:400}
+/* 战绩四格是 1fr 1fr：格子里没有 min-width:0 时，长数字会把整行撑出面板；
+   280 宽时 6 位总击杀就会溢出。窄屏再收一点内边距，数字按 vw 缩到 17px。 */
+@media (max-width:360px){
+  .statgrid{gap:8px}
+  .stat{padding:9px 10px}
+  .stat .u{font-size:11px;margin-left:2px}
+}
 .stat .tr{font-style:normal;font-size:11px;margin-left:4px;letter-spacing:0;font-weight:700;vertical-align:2px}
 
 .toggle-row{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid rgba(143,166,160,.1)}
