@@ -8168,7 +8168,7 @@ function renderBuild(){
       : (EN_LANG ? ('Next wave · wave ' + nw + ' mobs') : ('下一波 · 第 ' + nw + ' 波小怪')));
   }
   el.innerHTML =
-      '<div class="meta-line"><span class="lbl">生命</span><b>' + Math.ceil(p.hp) + ' / ' + Math.round(p.hpMax) + '</b>'
+      '<div class="meta-line buildmeta"><span class="lbl">生命</span><b>' + Math.ceil(p.hp) + ' / ' + Math.round(p.hpMax) + '</b>'
     + '<span class="best">伤害 ' + Math.round(p.dmg) + ' · 射速 ' + p.rate.toFixed(2) + '/s · 移速 ' + Math.round(p.spd) + '</span></div>'
     + '<div style="display:flex;gap:8px;margin-top:8px">'
     + '<button class="btn ghost" id="btnCopyBuild" style="flex:1;margin:0;font-size:11.5px;padding:7px">'
