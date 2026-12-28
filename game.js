@@ -9165,22 +9165,21 @@ function renderCodex(){
     /* 全部达成时再“只看未达成”就是一片空白：这个状态下筛选直接失效，至少让 12 张卡都在 */
     if (ACH_F && done && undoneN > 0) continue;
     var pg = (ACH_PROG[a.id] ? ACH_PROG[a.id](S) : null);
-    var pgTxt = '';
+    var prog2 = '';
     if (!done && pg){
       var cur0 = Math.min(pg[0], pg[1]);
-      pgTxt = EN_LANG ? ('　' + fmt(cur0) + '/' + fmt(pg[1]) + ' · ' + fmt(pg[1] - cur0) + ' to go')
-                      : ('　' + fmt(cur0) + '/' + fmt(pg[1]) + ' · 还差 ' + fmt(pg[1] - cur0));
-    }
-    var bar2 = '';
-    if (!done && pg && pg[1] > 1){
-      var p0 = Math.min(pg[0], pg[1]);
-      bar2 = '<span style="display:inline-block;vertical-align:middle;width:52px;height:3px;border-radius:2px;'
-           + 'background:rgba(143,166,160,.2);overflow:hidden;margin-left:6px">'
-           + '<i style="display:block;height:100%;width:' + Math.round(p0 / pg[1] * 100) + '%;background:#c8a24e"></i></span>';
+      var pgTxt = EN_LANG ? (fmt(cur0) + '/' + fmt(pg[1]) + ' · ' + fmt(pg[1] - cur0) + ' to go')
+                          : (fmt(cur0) + '/' + fmt(pg[1]) + ' · 还差 ' + fmt(pg[1] - cur0));
+      var bar2 = '';
+      if (pg[1] > 1){
+        var p0 = Math.min(pg[0], pg[1]);
+        bar2 = '<span class="achbar"><i style="width:' + Math.round(p0 / pg[1] * 100) + '%"></i></span>';
+      }
+      prog2 = '<span class="achprog">' + bar2 + '<span class="achtxt">' + pgTxt + '</span></span>';
     }
     ah += cardHTML('ach', a.name, a.desc
       + (a.reward ? (EN_LANG ? (' · +' + a.reward + ' Cores') : (' · +' + a.reward + ' 星核')) : '')
-      + bar2 + pgTxt + (done ? (EN_LANG ? '　Unlocked' : '　已达成') : ''), {done: done});
+      + prog2 + (done ? (EN_LANG ? '　Unlocked' : '　已达成') : ''), {done: done});
   }
   var achBox = document.getElementById('achList');
   achBox.innerHTML = ah;
