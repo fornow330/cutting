@@ -9240,10 +9240,10 @@ function renderSettings(){
   function rowRange(attr, name, desc, val, minV, maxV){
     var lo = (typeof minV === 'number') ? minV : 0;
     var hi = (typeof maxV === 'number') ? maxV : 100;
-    return '<div class="toggle-row"><div class="info"><h4>' + name + '</h4><p>' + desc + '</p></div>'
+    return '<div class="toggle-row setrange"><div class="info"><h4>' + name + '</h4><p>' + desc + '</p></div>'
       + '<input type="range" min="' + lo + '" max="' + hi + '" value="' + val + '" style="width:110px" ' + attr + '></div>';
   }
-  var langRow = '<div class="toggle-row"><div class="info"><h4>' + (EN?'Language / 语言':'语言 / Language') + '</h4><p>'
+  var langRow = '<div class="toggle-row setseg"><div class="info"><h4>' + (EN?'Language / 语言':'语言 / Language') + '</h4><p>'
     + (EN ? 'Interface language; reloads after switching' : '界面语言，切换后自动刷新') + '</p></div>'
     + '<div style="display:flex;gap:6px">'
     + '<button class="btn ghost" style="padding:6px 10px;font-size:12px;' + (!EN ? 'border-color:#c8a24e;color:#c8a24e' : 'opacity:.6') + '" data-lang="zh">中文</button>'
@@ -9296,27 +9296,29 @@ function renderSettings(){
       + (EN ? 'Damage cut tops out at 60%; extra armor only raises HP' : '减伤最高 60% 封顶，再往上堆护甲只换算成血量，不会更抗打')
       + '</p></div></div>'
     + '<div class="toggle-row setseg"><div class="info"><h4>' + (EN?'Damage text size':'飘字大小') + '</h4><p>'
-      + (EN?'Floating damage numbers':'伤害数字在三档之间缩放') + '</p></div>'
+      + (EN ? ('Floating damage numbers' + (S.set.dmgSize === 'auto' ? (' · auto ×' + ((S.set.quality === 'low') ? '0.85' : '1')) : ''))
+            : '伤害数字在三档之间缩放') + '</p></div>'
       + '<div style="display:flex;gap:5px">'
       + [[0.85,EN?'S':'小'],[1,EN?'M':'中'],[1.25,EN?'L':'大'],['auto',EN?'Auto':'自动']].map(function(dz){
           var cur0 = S.set.dmgSize || 1;
           var onz = (dz[0] === 'auto') ? (cur0 === 'auto') : (cur0 !== 'auto' && Math.abs(cur0 - dz[0]) < 0.01);
           var lbl0 = dz[1];
-          if (dz[0] === 'auto') lbl0 = dz[1] + ' ' + ((S.set.quality === 'low') ? '0.85' : '1');
+          /* 280 宽时第 4 个按钮只有 54px，"Auto 0.85/1" 会溢出 2px 被切掉；
+             自动档的生效倍率放进说明里，按钮只留 Auto。 */
           return '<button class="btn ghost" data-dmgsz="' + dz[0] + '" style="padding:5px 8px;font-size:11px;margin:0;'
             + (onz ? 'border-color:#c8a24e;color:#c8a24e' : 'opacity:.55') + '">' + lbl0 + '</button>';
         }).join('')
       + '</div></div>'
-    + '<div class="toggle-row"><div class="info"><h4>' + (EN?'Frame cap':'帧率上限') + '</h4><p>'
+    + '<div class="toggle-row setseg"><div class="info"><h4>' + (EN?'Frame cap':'帧率上限') + '</h4><p>'
       + (EN?'Cap redraw rate; lower saves battery on phones':'限制重绘帧率；手机发热时压到 60 更稳') + '</p></div>'
       + '<div style="display:flex;gap:5px">'
-      + [[0,EN?'No cap':'不限'],[30,'30'],[60,'60'],[90,'90'],[120,'120']].map(function(fp){
+      + [[0,'∞'],[30,'30'],[60,'60'],[90,'90'],[120,'120']].map(function(fp){
           var onf = (S.set.fpsCap || 0) === fp[0];
           return '<button class="btn ghost" data-fps="' + fp[0] + '" style="padding:5px 7px;font-size:11px;margin:0;'
             + (onf ? 'border-color:#c8a24e;color:#c8a24e' : 'opacity:.6') + '">' + fp[1] + '</button>';
         }).join('')
       + '</div></div>'
-    + '<div class="toggle-row"><div class="info"><h4>' + (EN?'UI scale':'界面缩放') + '</h4><p>'
+    + '<div class="toggle-row setseg"><div class="info"><h4>' + (EN?'UI scale':'界面缩放') + '</h4><p>'
       + (EN?'Scale menus and panels':'菜单与面板整体放大或缩小') + '</p></div>'
       + '<div style="display:flex;gap:5px">'
       + [[90,'90%'],[100,'100%'],[110,'110%']].map(function(us){
