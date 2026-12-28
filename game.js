@@ -9279,7 +9279,7 @@ function renderSettings(){
     + '<div class="toggle-row"><div class="info"><h4>' + (EN?'Auto open details':'结算自动展开') + '</h4><p>'
       + (EN?'Details open automatically in results':'结算页直接显示每波明细') + '</p></div>'
       + '<button class="switch' + (S.set.autoDetail ? ' on' : '') + '" data-autodt="1"><i></i></button></div>'
-    + '<div class="toggle-row"><div class="info"><h4>' + (EN?'Heavy-hit threshold':'重受创阈值') + '</h4><p>'
+    + '<div class="toggle-row setseg"><div class="info"><h4>' + (EN?'Heavy-hit threshold':'重受创阈值') + '</h4><p>'
       + (EN?'Waves above this share of max HP are flagged red':'单波受创超过这个比例就标红') + '</p></div>'
       + '<div style="display:flex;gap:5px">'
       + [25, 35, 50].map(function(tv){
@@ -9295,7 +9295,7 @@ function renderSettings(){
       + ' <span style="opacity:.5;font-size:10px">' + (EN?'tap for example':'点看示例') + '</span></h4><p>'
       + (EN ? 'Damage cut tops out at 60%; extra armor only raises HP' : '减伤最高 60% 封顶，再往上堆护甲只换算成血量，不会更抗打')
       + '</p></div></div>'
-    + '<div class="toggle-row"><div class="info"><h4>' + (EN?'Damage text size':'飘字大小') + '</h4><p>'
+    + '<div class="toggle-row setseg"><div class="info"><h4>' + (EN?'Damage text size':'飘字大小') + '</h4><p>'
       + (EN?'Floating damage numbers':'伤害数字在三档之间缩放') + '</p></div>'
       + '<div style="display:flex;gap:5px">'
       + [[0.85,EN?'S':'小'],[1,EN?'M':'中'],[1.25,EN?'L':'大'],['auto',EN?'Auto':'自动']].map(function(dz){
@@ -9349,7 +9349,7 @@ function renderSettings(){
       + '<button class="switch' + (S.set.stick === 'fixed' ? ' on' : '') + '" data-stick="1"><i></i></button></div>'
     + rowRange('data-pad="1"', EN?'Gamepad Sensitivity':'手柄灵敏度', EN?'Left stick dead zone and response':'左摇杆死区与响应幅度', Math.round((S.set.padSens||1)*100).toString(), 60, 200)
     + rowSwitch('vib', EN?'Haptics':'震动反馈', EN?'Vibrate on damage (supported devices only)':'受伤时震动（仅部分设备支持）', !!S.set.vib)
-    + '<div class="toggle-row"><div class="info"><h4>' + (EN?'Vibration strength':'震动强度') + '</h4><p>'
+    + '<div class="toggle-row setseg"><div class="info"><h4>' + (EN?'Vibration strength':'震动强度') + '</h4><p>'
       + (EN?'Only affects hit feedback':'只影响受伤反馈，弱档更省电') + '</p></div>'
       + '<div style="display:flex;gap:5px">'
       + [[1,EN?'Light':'弱'],[2,EN?'Medium':'中'],[3,EN?'Strong':'强']].map(function(vv){
