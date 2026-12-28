@@ -187,6 +187,13 @@ h1.mini{font-size:clamp(20px,2.4vw,24px);letter-spacing:1px}
 .charrow .info{flex:1;min-width:0}
 .charrow .info p{font-size:11px;line-height:1.55}
 .charrow .buy{flex:0 0 auto;min-width:62px;text-align:center}
+/* 401–520 宽时说明仍被右侧解锁价挤到 150px 左右，和 280 宽差不多；
+   窄屏统一把解锁按钮放到说明下方，说明至少拿到 160px。 */
+@media (max-width:520px){
+  .charrow{flex-wrap:wrap;align-items:flex-start}
+  .charrow .info{flex:1 1 calc(100% - 46px)}
+  .charrow .buy{flex:0 0 100%;width:100%;margin-top:4px}
+}
 .chart{width:34px;height:34px;flex:0 0 34px;border-radius:50%;border:2px solid currentColor;position:relative}
 .chart::after{content:"";position:absolute;inset:9px;border-radius:50%;background:currentColor;opacity:.65}
 .chart::before{content:"";position:absolute;left:50%;top:-2px;width:2px;height:11px;background:currentColor;transform:translateX(-50%)}
