@@ -9330,11 +9330,11 @@ function renderSettings(){
     + '</details>';
 
   var gAudio = '<details class="setgrp" data-gk="audio"' + dop('audio') + '><summary>' + (EN?'Audio':'音频') + '</summary>'
-    + '<div class="toggle-row"><div class="info"><h4>' + (EN?'Sound Effects':'音效') + '</h4><p>' + (EN?'Shots, hits, level-up cues':'射击、受击、升级提示音') + '</p></div>'
+    + '<div class="toggle-row setaudio"><div class="info"><h4>' + (EN?'Sound Effects':'音效') + '</h4><p>' + (EN?'Shots, hits, level-up cues':'射击、受击、升级提示音') + '</p></div>'
       + '<div style="display:flex;align-items:center;gap:8px">'
       + '<input type="range" min="0" max="100" value="' + volS + '" style="width:90px" data-vol="1">'
       + '<button class="switch' + (S.set.sfx ? ' on' : '') + '" data-set="sfx"><i></i></button></div></div>'
-    + '<div class="toggle-row"><div class="info"><h4>' + (EN?'Background Music':'背景音乐') + '</h4><p>' + (EN?'Low ambient loop':'低频环境音') + '</p></div>'
+    + '<div class="toggle-row setaudio"><div class="info"><h4>' + (EN?'Background Music':'背景音乐') + '</h4><p>' + (EN?'Low ambient loop':'低频环境音') + '</p></div>'
       + '<div style="display:flex;align-items:center;gap:8px">'
       + '<input type="range" min="0" max="100" value="' + volB + '" style="width:90px" data-volbgm="1">'
       + '<button class="switch' + (S.set.bgm ? ' on' : '') + '" data-set="bgm"><i></i></button></div></div>'
