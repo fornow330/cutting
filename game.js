@@ -9100,7 +9100,7 @@ function renderCodex(){
         + '<div class="codexGrid">' + gb[gkey] + '</div>';
   }
   ph += '<p class="sub" data-grp="1" style="font-size:11px;margin:12px 0 0;opacity:.72">'
-      + '<i style="color:#e8c87c;font-style:normal">▎</i>' + (EN_LANG ? 'Evolution routes · 2 cards each' : '进化路线 · 两张卡各达 3 级')
+      + '<i style="color:#e8c87c;font-style:normal">▎</i>' + (EN_LANG ? 'Evolution routes · 2 cards' : '进化路线 · 两张卡')
       + '</p><div class="codexGrid">';
   for (var ej=0; ej<EVO.length; ej++){
     var ev2 = EVO[ej], done2 = (G && G.evoDone) ? !!G.evoDone[ev2.id] : false;
