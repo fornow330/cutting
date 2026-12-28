@@ -9250,9 +9250,9 @@ function renderSettings(){
     + '<button class="btn ghost" style="padding:6px 10px;font-size:12px;' + (!EN ? 'border-color:#c8a24e;color:#c8a24e' : 'opacity:.6') + '" data-lang="zh">中文</button>'
     + '<button class="btn ghost" style="padding:6px 10px;font-size:12px;' + (EN ? 'border-color:#c8a24e;color:#c8a24e' : 'opacity:.6') + '" data-lang="en">English</button>'
     + '</div></div>';
-  var skinRow = '<div class="toggle-row"><div class="info"><h4>' + (EN?'Skin':'皮肤') + '</h4><p>'
+  var skinRow = '<div class="toggle-row skinrow"><div class="info"><h4>' + (EN?'Skin':'皮肤') + '</h4><p>'
     + (EN?'Switch the whole art style; applies instantly':'华夏 / 青瓷两套画风，切换即刻生效并记住') + '</p></div>'
-    + '<div style="display:flex;gap:6px">'
+    + '<div class="choices" style="display:flex;gap:6px">'
     + '<button class="btn ghost" style="padding:6px 10px;font-size:12px;' + (SKIN!=='huaxia' ? 'border-color:var(--am);color:var(--am)' : 'opacity:.6') + '" data-skin-choice="classic">' + (EN?'Classic':'青瓷') + '</button>'
     + '<button class="btn ghost" style="padding:6px 10px;font-size:12px;' + (SKIN==='huaxia' ? 'border-color:var(--am);color:var(--am)' : 'opacity:.6') + '" data-skin-choice="huaxia">' + (EN?'Huaxia':'华夏') + '</button>'
     + '</div></div>';
