@@ -7789,7 +7789,11 @@ function renderMenu(){
       pb.id = 'menProg';
       pb.style.cssText = 'margin:6px 0 0;height:3px;border-radius:2px;background:rgba(143,166,160,.16);overflow:hidden';
       pb.innerHTML = '<i style="display:block;height:100%;width:0;background:linear-gradient(90deg,#7fb3a0,#c8a24e)"></i>';
-      if (host2 && host2.parentNode) host2.parentNode.insertBefore(pb, host2.nextSibling);
+      /* menBest 在 meta-line 这个 flex 行里；进度条/存档/今日统计都是整行文本，
+         插进 flex 行会被挤成一条窄列。统一插到 meta-line 之后。 */
+      var meta2 = host2 ? host2.closest('.meta-line') : null;
+      if (meta2 && meta2.parentNode) meta2.parentNode.insertBefore(pb, meta2.nextSibling);
+      else if (host2 && host2.parentNode) host2.parentNode.insertBefore(pb, host2.nextSibling);
     }
     var f2 = pb.querySelector('i');
     if (f2) f2.style.width = pct + '%';
@@ -7803,7 +7807,10 @@ function renderMenu(){
       ms2.id = 'menSaved';
       ms2.className = 'sub';
       ms2.style.cssText = 'margin:4px 0 0;font-size:10.5px;opacity:.5';
-      if (host3 && host3.parentNode) host3.parentNode.insertBefore(ms2, host3.nextSibling);
+      /* menProg 已在 meta-line 外；旧页面里如果还在 flex 行内，也一并挪出来 */
+      var metaS = host3 ? host3.closest('.meta-line') : null;
+      if (metaS && metaS.parentNode) metaS.parentNode.insertBefore(ms2, metaS.nextSibling);
+      else if (host3 && host3.parentNode) host3.parentNode.insertBefore(ms2, host3.nextSibling);
     }
     var st2 = S._savedAt || 0;
     if (st2 && !isFinite(new Date(st2).getTime())) st2 = 0;
@@ -7822,7 +7829,10 @@ function renderMenu(){
       bd3.className = 'sub';
       bd3.style.cssText = 'margin:2px 0 0;font-size:10.5px;opacity:.55';
       var ms3 = document.getElementById('menSaved');
-      if (ms3 && ms3.parentNode) ms3.parentNode.insertBefore(bd3, ms3.nextSibling);
+      /* 今日统计是整段长文本，不能塞进 meta-line 的 flex 行 */
+      var metaT = ms3 ? ms3.closest('.meta-line') : null;
+      if (metaT && metaT.parentNode) metaT.parentNode.insertBefore(bd3, metaT.nextSibling);
+      else if (ms3 && ms3.parentNode) ms3.parentNode.insertBefore(bd3, ms3.nextSibling);
     }
     var td = todayKey();
     /* v148：S.today 每天都会初始化成 0/0/0，只看对象存在会把“今天还没打”
