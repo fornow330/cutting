@@ -22,7 +22,7 @@ var AUTOQ = {on:false, lv:0, slow:0, fast:0};
 var SAFEQ = {lv:0, crashes:0, clean:0, last:0};
 var SAFE_KEY = 'gz_safe_v1';
 function autoQOn(){ return !!(S && S.set && S.set.autoQ !== false); }
-var vig = null, bgLayer = null;
+var bgLayer = null, bgVigLayer = null;
 
 var _lastVW = -1, _lastVH = -1, _lastDPR = -1, _lastUi = '';
 var _lastRawDPR = -1;
@@ -165,14 +165,26 @@ function buildVignette(){
      直接烘进这张半分辨率底图，只有换地貌/换皮/改窗口大小时才重建 */
   var bth = THEME[(typeof G !== 'undefined' && G && G.theme) || 0];
   if (bth){ bc.fillStyle = bth.tint; bc.fillRect(0,0,bgLayer.width,bgLayer.height); }
-  vig = document.createElement('canvas');
-  vig.width = Math.max(1, Math.round(VW/2)); vig.height = Math.max(1, Math.round(VH/2));
-  var c = vig.getContext('2d');
-  var g = c.createRadialGradient(vig.width/2, vig.height/2, Math.min(vig.width,vig.height)*0.42,
-                                 vig.width/2, vig.height/2, Math.max(vig.width,vig.height)*0.78);
+  /* 四周压暗的氛围也是静态渐变，以前每帧在全分辨率画布上再铺一次；
+     这里按半分辨率烘进底图，随后的 drawImage 顺带上屏，每帧少一次全屏渐变填充 */
+  var aw = bgLayer.width, ah = bgLayer.height;
+  var ag = bc.createRadialGradient(aw*0.5, ah*0.48, Math.min(aw,ah)*0.18, aw*0.5, ah*0.5, Math.max(aw,ah)*0.78);
+  ag.addColorStop(0, 'rgba(4,12,14,0)');
+  ag.addColorStop(0.62, 'rgba(3,10,12,0.16)');
+  ag.addColorStop(1, 'rgba(2,7,9,0.46)');
+  bc.fillStyle = ag; bc.fillRect(0, 0, aw, ah);
+  /* 暗角单独一张：低画质/自动降档要跳过它，不能直接烘进所有画质共用的底图。
+     正常画质下底图+氛围+暗角合成一张，整屏从三次绘制降到一次。 */
+  bgVigLayer = document.createElement('canvas');
+  bgVigLayer.width = bgLayer.width; bgVigLayer.height = bgLayer.height;
+  var vc = bgVigLayer.getContext('2d');
+  vc.drawImage(bgLayer, 0, 0);
+  var vw = bgVigLayer.width, vh = bgVigLayer.height;
+  var g = vc.createRadialGradient(vw/2, vh/2, Math.min(vw,vh)*0.42,
+                                  vw/2, vh/2, Math.max(vw,vh)*0.78);
   g.addColorStop(0,'rgba(0,0,0,0)');
   g.addColorStop(1,'rgba(0,0,0,0.55)');
-  c.fillStyle = g; c.fillRect(0,0,vig.width,vig.height);
+  vc.fillStyle = g; vc.fillRect(0,0,vw,vh);
 }
 
 /* ================= 配置表 ================= */
@@ -1675,14 +1687,6 @@ function assignEliteAffix(e){
     e._spdMod = (e._spdMod || 1) * 1.18;
   }
 }
-function affixName(a){
-  if (a === 'shield') return EN_LANG ? 'Shielded' : '护盾';
-  if (a === 'regen') return EN_LANG ? 'Regenerating' : '再生';
-  if (a === 'haste') return EN_LANG ? 'Hastened' : '疾行';
-  if (a === 'split') return EN_LANG ? 'Splitting' : '分裂';
-  return '';
-}
-
 function spawnEnemy(type, atX, atY){
   if (G.enemies.length >= enemyCap()) return null;
   var t = EDEF[type], p = G.player;
@@ -5915,19 +5919,6 @@ function resolvePair(A, B){
 }
 
 var _GRID_SKIN = null, _GRID_HX = false;
-var _atmW = -1, _atmH = -1, _atmG = null;
-/* 战场氛围：四周压暗 + 顶部冷色，只做一次全屏渐变（尺寸变化时才重建） */
-function drawAtmosphere(){
-  if (!_atmG || _atmW !== VW || _atmH !== VH){
-    _atmW = VW; _atmH = VH;
-    _atmG = ctx.createRadialGradient(VW*0.5, VH*0.48, Math.min(VW,VH)*0.18, VW*0.5, VH*0.5, Math.max(VW,VH)*0.78);
-    _atmG.addColorStop(0, 'rgba(4,12,14,0)');
-    _atmG.addColorStop(0.62, 'rgba(3,10,12,0.16)');
-    _atmG.addColorStop(1, 'rgba(2,7,9,0.46)');
-  }
-  ctx.fillStyle = _atmG;
-  ctx.fillRect(0, 0, VW, VH);
-}
 function drawAirMotes(){
   if (DRAW_LOWQ) return;
   ctx.fillStyle = 'rgba(216,180,92,0.10)';
@@ -7282,16 +7273,19 @@ function draw(){
   var camX = G.cam.x, camY = G.cam.y;
   ctx.setTransform(DPR,0,0,DPR,0,0);
   /* bgLayer 是不透明的径向渐变，铺满即遮住底色；只有它不存在时才需要先填底，
-     省掉每帧一次全屏 fillRect（DPR=2 时是 4 倍像素量） */
-  if (bgLayer){
-    ctx.drawImage(bgLayer, 0, 0, VW, VH);
+     省掉每帧一次全屏 fillRect（DPR=2 时是 4 倍像素量）。
+     正常画质用 bgVigLayer（底图+氛围+暗角已烘成一张），整屏只一次 drawImage；
+     低画质/自动降档跳过暗角，改用不带暗角的 bgLayer。 */
+  var useVig = bgVigLayer && S && S.set && S.set.quality !== 'low' && AUTOQ.lv < 2;
+  var bgImg = useVig ? bgVigLayer : bgLayer;
+  if (bgImg){
+    ctx.drawImage(bgImg, 0, 0, VW, VH);
   } else {
     ctx.fillStyle = P.bg0;
     ctx.fillRect(0,0,VW,VH);
     var th0 = THEME[G.theme || 0];
     if (th0){ ctx.fillStyle = th0.tint; ctx.fillRect(0, 0, VW, VH); }
   }
-  drawAtmosphere();
   drawAirMotes();
 
   var sh = (G.shake > 0 && !(S.set && S.set.shakeOff)) ? G.shake * 0.5 : 0;
@@ -7533,12 +7527,6 @@ function draw(){
   }
   ctx.globalAlpha = 1;
   ctx.restore();
-
-  if (vig){
-    /* 暗角是一整屏的 alpha 混合：逐层关闭实测占单帧约 18%（比雾、网格都贵）。
-       手动选了低画质，或自动降档已经到第 2 级，就一并跳过它 */
-    if (S.set.quality !== 'low' && AUTOQ.lv < 2) ctx.drawImage(vig, 0, 0, VW, VH);
-  }
 
   if (modOn('fog')) drawFog();
 
