@@ -22,7 +22,7 @@ var AUTOQ = {on:false, lv:0, slow:0, fast:0};
 var SAFEQ = {lv:0, crashes:0, clean:0, last:0};
 var SAFE_KEY = 'gz_safe_v1';
 function autoQOn(){ return !!(S && S.set && S.set.autoQ !== false); }
-var bgLayer = null, bgVigLayer = null;
+var bgLayer = null, bgVigLayer = null, _bgTheme = -1;
 
 var _lastVW = -1, _lastVH = -1, _lastDPR = -1, _lastUi = '';
 var _lastRawDPR = -1;
@@ -185,6 +185,9 @@ function buildVignette(){
   g.addColorStop(0,'rgba(0,0,0,0)');
   g.addColorStop(1,'rgba(0,0,0,0.55)');
   vc.fillStyle = g; vc.fillRect(0,0,vw,vh);
+  /* 记下这张底图烘的是哪一档地貌。新开一局会把 G.theme 重置为 0，
+     但底图不会自动重建；draw 每帧对比这个值，发现漂移就补烘一次。 */
+  _bgTheme = (typeof G !== 'undefined' && G && G.theme) ? G.theme : 0;
 }
 
 /* ================= 配置表 ================= */
@@ -7270,6 +7273,9 @@ var DRAW_LOWQ = false;
 function draw(){
   _diN = 0;
   DRAW_LOWQ = !!(S && S.set && (S.set.quality === 'low' || S.set.eco));
+  /* 新局/回菜单会把 G.theme 归 0，但底图还烘着上一局的高阶地貌色。
+     不比对就会看到「第 1 波」配着上一局的红/蓝底色。这里只在漂移时补烘一次。 */
+  if (G && bgLayer && _bgTheme !== (G.theme || 0)) buildVignette();
   var camX = G.cam.x, camY = G.cam.y;
   ctx.setTransform(DPR,0,0,DPR,0,0);
   /* bgLayer 是不透明的径向渐变，铺满即遮住底色；只有它不存在时才需要先填底，
