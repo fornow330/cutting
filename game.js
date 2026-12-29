@@ -144,6 +144,9 @@ function applySkin(){
   /* 血条颜色表只在第一次 drawBars 时按 P 建一次；换肤后不清，
      下一局普通怪的血条仍是上一套皮肤的暗色。连分组表一起置空，下一次绘制重建。 */
   _barG = null; _barC = null;
+  /* 固定色首领（孵化者/裂地者）的精灵里也烘了 P.ink 内框，而精灵 key 只看 col：
+     它们的 col 不随皮肤变，换肤后会一直用旧内框。整批清掉，下一帧按新调色板重烘。 */
+  if (typeof _sprC !== 'undefined' && _sprC){ _sprC.clear(); _sprB = 0; }
   if (G){ G.comboGrad = null; G.comboGradW = -1; }
   /* 敌人的 col 是在生成时拷进实例的：换皮肤后场上的旧怪还穿旧配色，
      和新刷出来的颜色混在一起很明显，这里按类型重新上一次色 */
