@@ -133,17 +133,29 @@ function applySkin(){
   THEME = (SKIN === 'huaxia' ? THEME_HX : THEME_CLASSIC);
   CHARS.vanguard.color = P.cy; CHARS.gunner.color = P.am; CHARS.scout.color = P.scout;
   CHARS.engineer.color = P.steel; CHARS.berserker.color = P.red;
+  /* BDEF/THEME_HX 里也有加载时拷进去的调色板值；换肤后不补，下一次召出的
+     碾碎者还是上一套皮肤的红色，丹霞地貌的金线也停在旧金色。 */
+  if (BDEF && BDEF[0]) BDEF[0].col = P.red;
+  if (THEME_HX && THEME_HX[1]) THEME_HX[1].line = P.rgba(P.amRGB, 0.10);
   EDEF.grunt.col = P.e1; EDEF.runner.col = P.e2; EDEF.tank.col = P.e3;
   EDEF.shooter.col = P.e4; EDEF.swarm.col = P.e5; EDEF.elite.col = P.am;
   /* 换肤色后这些缓存的渐变对象还带着旧调色板，不清掉会一直发光晕旧颜色 */
   drawPlayer._glow = null;
+  /* 血条颜色表只在第一次 drawBars 时按 P 建一次；换肤后不清，
+     下一局普通怪的血条仍是上一套皮肤的暗色。连分组表一起置空，下一次绘制重建。 */
+  _barG = null; _barC = null;
   if (G){ G.comboGrad = null; G.comboGradW = -1; }
   /* 敌人的 col 是在生成时拷进实例的：换皮肤后场上的旧怪还穿旧配色，
      和新刷出来的颜色混在一起很明显，这里按类型重新上一次色 */
   if (typeof G !== 'undefined' && G && G.enemies){
     for (var ei = 0; ei < G.enemies.length; ei++){
       var en = G.enemies[ei];
-      if (en.boss || en.elite || en.mini) continue;
+      /* 首领/迷你首领的 col 来自 bossDef，精英来自 EDEF；
+         原来这里把三类全跳过，换肤后场上旧首领/精英仍是上一套配色，和新怪混在一起。 */
+      if (en.boss || en.mini){
+        if (en.bossDef && en.bossDef.col) en.col = en.bossDef.col;
+        continue;
+      }
       var ed = EDEF[en.type];
       if (ed && ed.col) en.col = ed.col;
     }
