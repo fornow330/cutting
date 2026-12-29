@@ -1935,6 +1935,15 @@ function nearestEnemyCore(x,y,range,mode){
   return best;
 }
 
+/* 粒子总上限由画质/省电/帧率共同决定；爆发粒子与击杀碎屑必须共用同一个口子，
+   否则碎屑按 420 的旧硬上限绕过了省电 70 / 低帧 24 的限制 */
+function partCap(){
+  var cap = (S && S.set && S.set.eco) ? 70 : 240;
+  var fps = (G && G.fps) ? G.fps : 60;
+  if (fps < 40) cap = 60;
+  if (fps < 30) cap = 24;
+  return cap;
+}
 function burst(x,y,col,size,count){
   if (S.set.quality === 'low') count = Math.ceil(count*0.5);
   if (SAFEQ.lv === 1) count = Math.ceil(count*0.72);
@@ -1948,12 +1957,10 @@ function burst(x,y,col,size,count){
   if (fps < 40) count = Math.ceil(count*0.15);
   if (fps < 30) return;
   if (count < 1) return;
-  var capParts = (S && S.set && S.set.eco) ? 70 : 240;
-  if (fps < 40) capParts = 60;
-  if (fps < 30) capParts = 24;
+  var capParts = partCap();
   var pool = G.partPool || (G.partPool = []);
   for (var i=0;i<count;i++){
-    if (G.parts.length > capParts) break;
+    if (G.parts.length >= capParts) break;
     /* 粒子是纯视觉：必须走真随机，不能消耗每日挑战的固定种子。
        粒子数还会随 fps/画质设置变化，走 Math.random 会让同一种子在不同设备跑出不同结果。 */
     var ang = vrnd(0,6.28), spd = vrnd(40,size);
@@ -1989,13 +1996,21 @@ function addDmg(x,y,v,big,ent){
   if (G && G.player && G.player.level >= LEVEL_CAP) dmgCap = 12;
   if (G && G.fps && G.fps < 45) dmgCap = 14;
   if (G && G.fps && G.fps < 30) dmgCap = 8;
-  if (G.dmgs.length > dmgCap){
-    ref = G.dmgs.shift();
-    ref.ent = null;
-    pool.push(ref);
-    if (pool.length > 40){
-      var drop = pool.shift();
-      if (drop && drop.ent && drop.ent._dt === drop) drop.ent._dt = null;
+  /* 上限必须一次压到 dmgCap：满级把上限从 30 收到 12、低 fps 再降到 8 时，
+     只丢一条会让旧飘字按 30 条继续飞半秒，既挡视线也白烧 fillText */
+  if (G.dmgs.length >= dmgCap){
+    /* 先腾出一条空位再 push，数组最终恰好停在 dmgCap，不会多出 cap+1 条 */
+    var dropN = G.dmgs.length - dmgCap + 1;
+    while (dropN-- > 0){
+      ref = G.dmgs.shift();
+      /* 断开敌人到飘字的反向引用；不清会让敌人在下一次受伤前一直指向已回收的对象 */
+      if (ref.ent && ref.ent._dt === ref) ref.ent._dt = null;
+      ref.ent = null;
+      pool.push(ref);
+      if (pool.length > 40){
+        var drop = pool.shift();
+        if (drop && drop.ent && drop.ent._dt === drop) drop.ent._dt = null;
+      }
     }
   }
   var lastN = G.dmgs[G.dmgs.length-1];
@@ -2244,9 +2259,10 @@ function killEnemy(e){
     if (sq.length < 120) sq.push({x: e.x, y: e.y, n: 2});
   }
   burst(e.x, e.y, e.col, e.boss ? 320 : 200, e.boss ? 34 : 9);
-  /* 击杀碎片：几片带方向的小碎屑，给“打碎了”的手感；数量硬上限防满屏堆积 */
-  if (G.parts.length < 420){
-    for (var sh0=0; sh0<(e.boss ? 10 : 4); sh0++){
+  /* 击杀碎片：几片带方向的小碎屑，给“打碎了”的手感；与爆发粒子共用总上限 */
+  var capKill = partCap();
+  if (G.parts.length < capKill){
+    for (var sh0=0; sh0<(e.boss ? 10 : 4) && G.parts.length < capKill; sh0++){
       var sa0 = Math.random()*6.28, sv0 = 40 + Math.random()*110;
       G.parts.push({x:e.x, y:e.y, vx:Math.cos(sa0)*sv0, vy:Math.sin(sa0)*sv0 - 25,
         life:0.42 + Math.random()*0.16, max:0.58, r:1.4 + Math.random()*1.4, col:e.col});
@@ -6549,6 +6565,11 @@ function drawPlayer(){
 
 var _HFS = Object.create(null), _HFK = -1;
 var _hudSpeedL = -1, _hudSpeedVW = -1;
+/* HUD 左上角色名/波次标签每帧都要 measureText 才能避让；名字与波次在一次运行里
+   只在升级/换波/换语言/转屏时变化，按这些键缓存字宽与最终文案，省掉每帧三次文字测量 */
+var _hudNameVW = -1, _hudNameVZ = -1, _hudNameWave = -1, _hudNameLv = -1;
+var _hudNameCh = '', _hudNameLang = -1, _hudNameHand = -1;
+var _hudWaveW = 0, _hudNameTxt = '';
 function hudSpeedLeft(){
   /* 倍速按钮是右对齐的，宽度随字号/屏宽变；实测一次后按 VW 缓存，避免每帧读布局 */
   if (_hudSpeedVW !== VW || _hudSpeedL <= 0){
@@ -6634,16 +6655,26 @@ function drawHud(){
   var _wsz0 = VW < 380 ? 12 : (G.wave >= 1000 ? 13 : 15);
   if (VW < 380) _wtx0 = EN_LANG ? ('W' + G.wave) : ('第' + G.wave + '波');
   if (VW < 300 && G.wave >= 100){ _wsz0 = 10; _wtx0 = '' + G.wave; }
-  var _wre0 = document.body.classList.contains('handmode') ? (VW - F(12)) : (hudSpeedLeft() - F(8));
+  var _hand0 = document.body.classList.contains('handmode');
+  var _wre0 = _hand0 ? (VW - F(12)) : (hudSpeedLeft() - F(8));
   var _wr0 = Math.min(VW/2 + F(44), _wre0);
-  useF(FN(900,_wsz0));
-  var _ww0 = ctx.measureText(_wtx0).width;
   var _nx0 = pad + F(46);
-  var _room0 = _wr0 - _ww0 - F(3) - _nx0;
-  useF(FN(700,11));
-  var _name0 = p.charName + (maxed ? (EN_LANG ? ' · MAX' : ' · 满级') : '');
-  if (ctx.measureText(_name0).width > _room0 && maxed) _name0 = p.charName;
-  if (ctx.measureText(_name0).width > _room0) _name0 = '';
+  useF(FN(900,_wsz0));
+  var _ww0, _name0;
+  if (_hudNameVW === VW && _hudNameVZ === VZ && _hudNameWave === G.wave && _hudNameLv === p.level
+      && _hudNameCh === p.charName && _hudNameLang === EN_LANG && _hudNameHand === _hand0){
+    _ww0 = _hudWaveW; _name0 = _hudNameTxt;
+  } else {
+    _ww0 = ctx.measureText(_wtx0).width;
+    var _room0 = _wr0 - _ww0 - F(3) - _nx0;
+    useF(FN(700,11));
+    _name0 = p.charName + (maxed ? (EN_LANG ? ' · MAX' : ' · 满级') : '');
+    if (ctx.measureText(_name0).width > _room0 && maxed) _name0 = p.charName;
+    if (ctx.measureText(_name0).width > _room0) _name0 = '';
+    _hudNameVW = VW; _hudNameVZ = VZ; _hudNameWave = G.wave; _hudNameLv = p.level;
+    _hudNameCh = p.charName; _hudNameLang = EN_LANG; _hudNameHand = _hand0;
+    _hudWaveW = _ww0; _hudNameTxt = _name0;
+  }
   ctx.fillText(_name0, _nx0, F(38));
 
   var bx = pad, by = F(44);
