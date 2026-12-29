@@ -6627,7 +6627,24 @@ function drawHud(){
   ctx.fillText('Lv ' + p.level, pad, F(38));
   useF(FN(700,11));
   ctx.fillStyle = P.rgba(P.inkRGB,0.5);
-  ctx.fillText(p.charName + (maxed ? (EN_LANG ? ' · MAX' : ' · 满级') : ''), pad + F(46), F(38));
+  /* 280 宽 + 满级时 “Vanguard · MAX” 会伸进右侧波次数字（2000 这种四位波最明显）。
+     先按当前波次标签的真实字宽算出剩余空间：先去掉 · MAX，再放不下就不画角色名，
+     Lv 与波次都保住，不再两段字叠在一起。 */
+  var _wtx0 = EN_LANG ? ('Wave ' + G.wave) : ('第 ' + G.wave + ' 波');
+  var _wsz0 = VW < 380 ? 12 : (G.wave >= 1000 ? 13 : 15);
+  if (VW < 380) _wtx0 = EN_LANG ? ('W' + G.wave) : ('第' + G.wave + '波');
+  if (VW < 300 && G.wave >= 100){ _wsz0 = 10; _wtx0 = '' + G.wave; }
+  var _wre0 = document.body.classList.contains('handmode') ? (VW - F(12)) : (hudSpeedLeft() - F(8));
+  var _wr0 = Math.min(VW/2 + F(44), _wre0);
+  useF(FN(900,_wsz0));
+  var _ww0 = ctx.measureText(_wtx0).width;
+  var _nx0 = pad + F(46);
+  var _room0 = _wr0 - _ww0 - F(3) - _nx0;
+  useF(FN(700,11));
+  var _name0 = p.charName + (maxed ? (EN_LANG ? ' · MAX' : ' · 满级') : '');
+  if (ctx.measureText(_name0).width > _room0 && maxed) _name0 = p.charName;
+  if (ctx.measureText(_name0).width > _room0) _name0 = '';
+  ctx.fillText(_name0, _nx0, F(38));
 
   var bx = pad, by = F(44);
   var bw = Math.round(Math.min(F(170), HWW * (VW < 400 ? 0.36 : 0.44))), bh = F(11);
@@ -10388,7 +10405,7 @@ function gameOver(){
     cpEl.innerHTML = (EN_LANG
       ? ('Cores ' + fmt(G.lastCore || 0) + (G.achPay ? ' · +' + fmt(G.achPay) + ' from achievements · total ' + fmt(_totA) : ''))
       : ('星核 ' + fmt(G.lastCore || 0) + (G.achPay ? (' · 成就 +' + fmt(G.achPay) + ' · 本局合计 ' + fmt(_totA)) : '')))
-      + '<div style="display:grid;grid-template-columns:auto auto;gap:1px 14px;justify-content:start;margin-top:2px">'
+      + '<div class="cpGrid">'
       + items0.map(function(it){ return '<span style="white-space:nowrap">' + lg(it[0], it[1]) + '</span>'; }).join('')
       + '</div>';
   } else cpEl.textContent = '';
