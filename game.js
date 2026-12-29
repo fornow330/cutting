@@ -3117,6 +3117,14 @@ function resumeRun(){
     if (pp.rng > 4000) pp.rng = 4000;
     pp.level = Math.max(1, Math.min(LEVEL_CAP, pp.level));
     pp.hp = Math.min(Math.max(1, pp.hp), pp.hpMax);
+    /* 续局存档里的角色名/颜色是按存档当时的语言与皮肤写死的：
+       切到英文或换肤后再继续上一局，HUD 会留下旧语言的角色名、角色本体也还是旧皮肤色 */
+    var _chRe = CHARS[S.char] || CHARS.vanguard;
+    if (_chRe){
+      pp.char = S.char;
+      pp.charName = _chRe.name;
+      pp.color = _chRe.color;
+    }
     G.player = pp;
     /* 相机从新局原点开始会先把镜头从错误位置拉回玩家，续局落地应直接对准存档坐标 */
     G.cam.x = pp.x; G.cam.y = pp.y;
