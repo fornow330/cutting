@@ -3795,6 +3795,10 @@ function applySpeedLabel(){
      按钮只显示 ×5、旁边又写“已降速 ×3”会自相矛盾。这里优先显示实际生效值。 */
   if (G && G.slowSp && G.slowSp < base) base = G.slowSp;
   b.textContent = '×' + base;
+  /* ×1/×10/×0.5 的按钮宽度不同，按钮又是右对齐的：换倍速后左边界会移动。
+     之前 hudSpeedLeft() 按 VW 缓存位置，切到 ×0.5 后仍用旧左边界，
+     280/320 宽时波次标签右端会压进按钮 2~3px。标签一变就作废重测。 */
+  _hudSpeedL = -1; _hudSpeedVW = -1;
   /* 每日挑战/练习场都锁 ×1：练习场的 DPS 是按模拟时间采样的，
      带着 ×10 进来会把假人伤害放大十倍，和“近 3 秒实测”口径不符 */
   var lock = !!(G && (G.daily || G.practice));
@@ -6570,7 +6574,7 @@ var _hudSpeedL = -1, _hudSpeedVW = -1;
 /* HUD 左上角色名/波次标签每帧都要 measureText 才能避让；名字与波次在一次运行里
    只在升级/换波/换语言/转屏时变化，按这些键缓存字宽与最终文案，省掉每帧三次文字测量 */
 var _hudNameVW = -1, _hudNameVZ = -1, _hudNameWave = -1, _hudNameLv = -1;
-var _hudNameCh = '', _hudNameLang = -1, _hudNameHand = -1;
+var _hudNameCh = '', _hudNameLang = -1, _hudNameHand = -1, _hudNameWre = -99999;
 var _hudWaveW = 0, _hudNameTxt = '';
 function hudSpeedLeft(){
   /* 倍速按钮是右对齐的，宽度随字号/屏宽变；实测一次后按 VW 缓存，避免每帧读布局 */
@@ -6664,7 +6668,8 @@ function drawHud(){
   useF(FN(900,_wsz0));
   var _ww0, _name0;
   if (_hudNameVW === VW && _hudNameVZ === VZ && _hudNameWave === G.wave && _hudNameLv === p.level
-      && _hudNameCh === p.charName && _hudNameLang === EN_LANG && _hudNameHand === _hand0){
+      && _hudNameCh === p.charName && _hudNameLang === EN_LANG && _hudNameHand === _hand0
+      && _hudNameWre === _wre0){
     _ww0 = _hudWaveW; _name0 = _hudNameTxt;
   } else {
     _ww0 = ctx.measureText(_wtx0).width;
@@ -6674,7 +6679,7 @@ function drawHud(){
     if (ctx.measureText(_name0).width > _room0 && maxed) _name0 = p.charName;
     if (ctx.measureText(_name0).width > _room0) _name0 = '';
     _hudNameVW = VW; _hudNameVZ = VZ; _hudNameWave = G.wave; _hudNameLv = p.level;
-    _hudNameCh = p.charName; _hudNameLang = EN_LANG; _hudNameHand = _hand0;
+    _hudNameCh = p.charName; _hudNameLang = EN_LANG; _hudNameHand = _hand0; _hudNameWre = _wre0;
     _hudWaveW = _ww0; _hudNameTxt = _name0;
   }
   ctx.fillText(_name0, _nx0, F(38));
