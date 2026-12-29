@@ -2263,9 +2263,11 @@ function killEnemy(e){
   var capKill = partCap();
   if (G.parts.length < capKill){
     for (var sh0=0; sh0<(e.boss ? 10 : 4) && G.parts.length < capKill; sh0++){
-      var sa0 = Math.random()*6.28, sv0 = 40 + Math.random()*110;
+      /* 碎屑是纯视觉：必须和 burst 一样走 vrnd，不能消耗每日挑战的固定种子；
+         否则省电模式碎屑少几片，后续出怪/掉落序列就和标准画质对不上了 */
+      var sa0 = vrnd(0,6.28), sv0 = vrnd(40,150);
       G.parts.push({x:e.x, y:e.y, vx:Math.cos(sa0)*sv0, vy:Math.sin(sa0)*sv0 - 25,
-        life:0.42 + Math.random()*0.16, max:0.58, r:1.4 + Math.random()*1.4, col:e.col});
+        life:vrnd(0.42,0.58), max:0.58, r:vrnd(1.4,2.8), col:e.col});
     }
   }
   G.comboK = (G.comboK || 0) + 1;
