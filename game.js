@@ -133,6 +133,8 @@ function applySkin(){
   THEME = (SKIN === 'huaxia' ? THEME_HX : THEME_CLASSIC);
   CHARS.vanguard.color = P.cy; CHARS.gunner.color = P.am; CHARS.scout.color = P.scout;
   CHARS.engineer.color = P.steel; CHARS.berserker.color = P.red;
+  /* 场上角色也存了一份生成时拷的 color；若在局内切皮肤，旧色会留在角色身上 */
+  if (G && G.player && G.player.char && CHARS[G.player.char]) G.player.color = CHARS[G.player.char].color;
   /* BDEF/THEME_HX 里也有加载时拷进去的调色板值；换肤后不补，下一次召出的
      碾碎者还是上一套皮肤的红色，丹霞地貌的金线也停在旧金色。 */
   if (BDEF && BDEF[0]) BDEF[0].col = P.red;
@@ -392,12 +394,10 @@ if (EN_LANG){
   }catch(e){}
 }
 
-var THEME = [
-  {name:'青岚', tint:'rgba(38,70,52,0.16)',  fill:'rgba(28,40,32,0.50)', line:'rgba(200,180,130,0.09)'},
-  {name:'丹霞', tint:'rgba(96,40,22,0.20)',  fill:'rgba(58,30,20,0.55)', line:P.rgba(P.amRGB,0.10)},
-  {name:'寒潭', tint:'rgba(26,52,66,0.20)',  fill:'rgba(20,32,42,0.55)', line:'rgba(160,190,190,0.10)'},
-  {name:'玄夜', tint:'rgba(40,28,48,0.22)',  fill:'rgba(30,24,34,0.55)', line:'rgba(190,160,150,0.10)'}
-];
+/* 主题表只留 THEME_HX 一份：这里原先又抄了同样的四行，
+   既多一份加载期主题源，也会让 THEME 在 applySkin 前指向第三份副本。
+   换肤时 applySkin 仍会在 THEME_CLASSIC / THEME_HX 之间切换。 */
+var THEME = THEME_HX;
 
 var BDEF = [
   {key:'crush',  name:'碾碎者', hp:860,  spd:46, r:42, dmg:26, col:P.red, pattern:'fan',    interval:2.0, desc:'正面扇形炮击，逼你绕后。'},
@@ -9678,7 +9678,6 @@ function buildPicks(avoidNames, noLock){
 function pickScore(pk){
   var sc = 0;
   if (pk.kind === 'evo') return 999;
-  var need = null;
   for (var e2=0; e2<EVO.length; e2++){
     if (EVO[e2].need.indexOf(pk.def.id) >= 0 && !G.evoDone[EVO[e2].id]){
       var mxgap = 0;
@@ -10764,7 +10763,6 @@ function gameOver(){
         }
         var sw2 = ev.target.closest ? ev.target.closest('[data-swatch]') : null;
         if (sw2){
-          var mode2 = sw2.getAttribute('data-swatch');
           sw2._on2 = !sw2._on2;
           /* 选中态必须有可见反馈，否则点完只剩一条 toast，看不出色块是开着还是关着 */
           sw2.style.outline = sw2._on2 ? '2px solid rgba(255,255,255,.6)' : '';
