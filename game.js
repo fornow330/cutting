@@ -6026,7 +6026,7 @@ function drawDeco(camX, camY){
     ctx.fillStyle = 'rgba(24,21,16,0.9)';
     ctx.fill(b.main);
     /* 两条大路径描边在低画质下省掉：山石轮廓还在，只是没有皴笔与金边 */
-    if (S.set.quality !== 'low'){
+    if (!DRAW_LOWQ){
       ctx.strokeStyle = P.rgba(P.dimRGB, 0.2);
       ctx.lineWidth = 1;
       ctx.stroke(b.main);
@@ -6043,8 +6043,8 @@ function drawDeco(camX, camY){
 }
 
 function drawDust(camX, camY){
-  /* 低画质下这层纯装饰最先砍：40 颗的合批与插值都不便宜，玩家几乎看不出少了 */
-  if (S.set.quality === 'low') return;
+  /* 低画质/省电下这层纯装饰最先砍：40 颗的合批与插值都不便宜，玩家几乎看不出少了 */
+  if (DRAW_LOWQ) return;
   /* 尘埃同样合批：透明度量化到 5 档，40 颗只留几次 fill */
   dotReset();
   for (var i=0;i<G.dust.length;i++){
