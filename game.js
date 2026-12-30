@@ -7312,7 +7312,8 @@ function drawFog(){
 var DRAW_LOWQ = false;
 function draw(){
   _diN = 0;
-  DRAW_LOWQ = !!(S && S.set && (S.set.quality === 'low' || S.set.eco));
+  DRAW_LOWQ = !!(S && S.set && (S.set.quality === 'low' || S.set.eco))
+    || AUTOQ.lv >= 2 || SAFEQ.lv >= 2;
   /* 新局/回菜单会把 G.theme 归 0，但底图还烘着上一局的高阶地貌色。
      不比对就会看到「第 1 波」配着上一局的红/蓝底色。这里只在漂移时补烘一次。 */
   if (G && bgLayer && _bgTheme !== (G.theme || 0)) buildVignette();
@@ -7322,7 +7323,7 @@ function draw(){
      省掉每帧一次全屏 fillRect（DPR=2 时是 4 倍像素量）。
      正常画质用 bgVigLayer（底图+氛围+暗角已烘成一张），整屏只一次 drawImage；
      低画质/自动降档跳过暗角，改用不带暗角的 bgLayer。 */
-  var useVig = bgVigLayer && S && S.set && S.set.quality !== 'low' && AUTOQ.lv < 2;
+  var useVig = bgVigLayer && S && S.set && !DRAW_LOWQ && AUTOQ.lv < 2;
   var bgImg = useVig ? bgVigLayer : bgLayer;
   if (bgImg){
     ctx.drawImage(bgImg, 0, 0, VW, VH);
