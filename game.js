@@ -3118,10 +3118,15 @@ function resumeRun(){
     pp.level = Math.max(1, Math.min(LEVEL_CAP, pp.level));
     pp.hp = Math.min(Math.max(1, pp.hp), pp.hpMax);
     /* 续局存档里的角色名/颜色是按存档当时的语言与皮肤写死的：
-       切到英文或换肤后再继续上一局，HUD 会留下旧语言的角色名、角色本体也还是旧皮肤色 */
-    var _chRe = CHARS[S.char] || CHARS.vanguard;
+       切到英文或换肤后再继续上一局，HUD 会留下旧语言的角色名、角色本体也还是旧皮肤色。
+       但要按存档里的角色取当前语言/皮肤下的配色，不能拿 S.char：
+       玩家在角色页换人后点「继续上一局」，属性/弹道仍来自存档角色，
+       若把名字和颜色改成新选角色，就会出现“界面是工兵、数值是先锋”。 */
+    var _chKey = (typeof pp.char === 'string' && CHARS[pp.char]) ? pp.char
+               : ((typeof S.char === 'string' && CHARS[S.char]) ? S.char : 'vanguard');
+    var _chRe = CHARS[_chKey];
     if (_chRe){
-      pp.char = S.char;
+      pp.char = _chKey;
       pp.charName = _chRe.name;
       pp.color = _chRe.color;
     }
