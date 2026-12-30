@@ -3255,6 +3255,9 @@ function resumeRun(){
     cpbounty._baseSpd = cpNum(cpbounty._baseSpd, cpbounty.spd, 0, 1e4);
     cpbounty.dmg = cpNum(cpbounty.dmg, 1, 0, 1e6);
     cpbounty.xp = cpNum(cpbounty.xp, 8, 0, 1e6);
+    /* 悬赏本体颜色跟当前皮肤走：存档里存的是存档当时的 EDEF.col，
+       换肤后继续上一局会留下旧皮肤色 */
+    cpbounty.col = EDEF[cpbounty.type].col;
     cpbounty.timer = cpNum(cpbounty.timer, 0, 0, 1e6);
     cpbounty.tcd = cpNum(cpbounty.tcd, 0, 0, 1e6);
     cpbounty.hurt = cpNum(cpbounty.hurt, 0, 0, 1e6);
@@ -3310,8 +3313,10 @@ function resumeRun(){
       for (var xbk=0; xbk<BDEF.length; xbk++){ if (BDEF[xbk].key === xb.bossDef.key){ xbdef = BDEF[xbk]; break; } }
       if (!xbdef) continue;
       /* 存档里的 bossDef 是完整对象（可能还是切换语言前的名字），按 key 换上当前 BDEF，
-         否则额外首领提为主首领后 HUD 会显示另一种语言的名字。 */
+         否则额外首领提为主首领后 HUD 会显示另一种语言的名字；col 也必须跟着当前 BDEF 刷新，
+         不然换肤后继续上一局，这只额外首领仍是旧皮肤色。 */
       xb.bossDef = xbdef;
+      xb.col = xbdef.col;
       if (G.enemies.indexOf(xb) >= 0) continue;
       xb.dead = false; xb.boss = true; xb.mini = false; xb.gate = false; xb.bounty = false; xb.training = false;
       xb.x = cpNum(xb.x, G.player.x, -1e5, 1e5); xb.y = cpNum(xb.y, G.player.y, -1e5, 1e5);
@@ -3536,6 +3541,9 @@ function resumeRun(){
       cmob.xp = cpNum(cmob.xp, 1, 0, 1e6); cmob.timer = cpNum(cmob.timer, 0, 0, 1e6);
       cmob.tcd = cpNum(cmob.tcd, 0, 0, 1e6); cmob.hurt = cpNum(cmob.hurt, 0, 0, 1e6);
       cmob.rot = cpNum(cmob.rot, 0, -1e6, 1e6);
+      /* 普通/精英/重甲的 col 也要换成当前皮肤：存档里的颜色是存档当时烘焙的，
+         换肤后继续上一局会把整屏旧配色接回来 */
+      cmob.col = EDEF[cmob.type].col;
       cmob.shoot = cpBool(cmob.shoot,false) || !!(EDEF[cmob.type] && EDEF[cmob.type].shoot);
       if (cmob.shoot) cmob.shootT = cpNum(cmob.shootT, 0.8, 0.05, 1e4);
       cmob.elite = cpBool(cmob.elite,false); cmob.bounty = false;
