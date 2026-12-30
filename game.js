@@ -4889,7 +4889,19 @@ var LEVEL_CAP = 120;
 function purgeMagnetPickups(){
   if (!G || G.maxPurged) return;
   G.maxPurged = true;
-  for (var mp = G.pickups.length - 1; mp >= 0; mp--) if (G.pickups[mp].type === 'magnet') G.pickups.splice(mp,1);
+  /* 不能在这里直接 splice：addExp 在拾取补给箱/晶体时就会触发满级清理，
+     而补给遍历是倒序按下标走的。若当前遍历到箱子、这里又删掉前面几个磁铁，
+     数组会瞬间变短，循环继续 i-- 时读到 undefined（pk.t 抛异常），
+     箱子还可能被重复结算。只打标记，由 update 的补给段在安全位置统一清。 */
+  G._purgeMag = true;
+}
+function flushPurgedMagnets(){
+  if (!G || !G._purgeMag || !G.pickups) return;
+  G._purgeMag = false;
+  for (var mp = G.pickups.length - 1; mp >= 0; mp--){
+    var pk0 = G.pickups[mp];
+    if (pk0 && pk0.type === 'magnet') G.pickups.splice(mp,1);
+  }
 }
 
 function addExp(v){
@@ -5831,8 +5843,11 @@ function update(dt){
   }
 
   /* --- 补给 --- */
+  /* 满级清磁铁必须放在遍历之外执行：遍历中删元素会让下标错位/读到空槽 */
+  flushPurgedMagnets();
   for (i=G.pickups.length-1;i>=0;i--){
     var pk = G.pickups[i];
+    if (!pk) continue;
     pk.t += dt;
     var pd = Math.sqrt(dist2(pk.x,pk.y,p.x,p.y));
     if (pk.t > 2.5 && pd > 26){
@@ -5869,6 +5884,8 @@ function update(dt){
     }
     if (pk.t > 12) swapDrop(G.pickups, i);
   }
+  /* 箱子在本帧升到满级时标记会在这里落下，下一帧开头再清一次 */
+  flushPurgedMagnets();
 
   /* --- 粒子 / 数字 / 环 --- */
   /* 粒子寿命只有 0.2~0.55s，满屏 240 颗时每帧要死几十个。
