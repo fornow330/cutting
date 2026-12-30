@@ -12964,13 +12964,16 @@ function frame(ts){
      直接跳过一大段距离，固定种子局也会出现“明明没碰到却穿过去”的不公平判定。 */
   var dt = Math.min((ts-last)/1000, 0.05);
   last = ts;
-  if (G && G.slowmo > 0){ dt *= 0.35; G.slowmo -= Math.min(rawDt, 0.1); }
+  /* 慢动作是战斗时间，不是现实时间：暂停/商店/选卡时继续扣，会把还没播完的
+     击杀慢镜消耗在界面里，继续后直接恢复常速。只在 playing 时推进。 */
+  if (G && G.state === 'playing' && G.slowmo > 0){ dt *= 0.35; G.slowmo -= Math.min(rawDt, 0.1); }
   if (G && rawDt > 0.002){
     var f = 1/rawDt;
     G.fps = G.fps ? (G.fps*0.62 + f*0.38) : f;
   }
 
-  if (G && G.hitstop > 0){
+  /* 顿帧同样只在战斗时间推进：暂停/选卡时冻结，继续后仍能看到完整的首领入场停顿 */
+  if (G && G.state === 'playing' && G.hitstop > 0){
     G.hitstop -= dt;
     if (G.hitstop < 0) G.hitstop = 0;
     /* 顿帧时画面完全静止，继续每帧全屏重绘等于白烧像素（首领入场 0.6s ≈ 36 帧）。
