@@ -6052,9 +6052,13 @@ function drawDeco(camX, camY){
   } else {
     ctx.fillStyle = b.th.fill;
     ctx.fill(b.main);
-    ctx.strokeStyle = b.th.line;
-    ctx.lineWidth = 1;
-    ctx.stroke(b.main);
+    /* 青瓷的描边同样只是装饰：低画质/省电下要一起省掉，
+       否则省电模式在默认皮肤下仍会逐帧描一遍整屏装饰路径 */
+    if (!DRAW_LOWQ){
+      ctx.strokeStyle = b.th.line;
+      ctx.lineWidth = 1;
+      ctx.stroke(b.main);
+    }
   }
 }
 
