@@ -1573,6 +1573,7 @@ function newGame(){
 
   return {
     state:'playing', rerolls:2, rerollExtra:0, speed:1,
+    maxPurged:false, _purgeMag:false,
     time:0, wave:1, waveT:0, waveLen:CFG.waveLen, half:CFG.world,
     kills:0, coreEarned:0, coinEarned:0, coins:0,
     cam:{x:p.x, y:p.y},
@@ -3627,6 +3628,13 @@ function resumeRun(){
         t: cpNum(pk0.t, 0, 0, 12)
       });
     }
+  }
+  /* 满级时清磁铁是临时标记，不进存档：如果玩家在满级升级弹窗/暂停瞬间刷新，
+     checkpoint 里会留下磁铁，续局后标记丢失，磁铁就再也清不掉。续局按等级重新清一次。 */
+  if (G.player.level >= LEVEL_CAP){
+    G.maxPurged = true;
+    G._purgeMag = true;
+    flushPurgedMagnets();
   }
   /* 敌方弹幕/陨石/分裂队列接回：旧档没有这些字段就保持 waveStart 后的空数组。 */
   var cpeb = Array.isArray(cp.ebullets) ? cp.ebullets : null;
