@@ -1583,7 +1583,7 @@ function newGame(){
     spawnT:0.35, shockT:3.5, auraT:0, guard:null, shopBuys:0, shopRolls:0, splitQ:[],
     shake:0, hitstop:0, comboK:0, comboT:0, comboBreak:0, waveHeal:0, deathCause:'', lastSrc:'', _lastBossDef:null, _lastBossPhase:0, heartT:0, saveUsed:false, bossKills:0, breathe:false, wdmg:0, wtaken:0, runDmg:0, runTaken:0, hist:[], hellBonus:0,
     boss:null, bossDef:null,
-    contract:null, bossIntro:null, muzzle:0,
+    contract:null, bossIntro:null, muzzle:0, slowmo:0,
     mods:[], modState:{}, modUsed:[], hunter:null, zone:null, hold:null, meteors:[], zaps:[], coresBonus:0,
     cycle: Math.max(1, S.set.cycle || 1), theme:0, bossWarn:null,
     diff: DIFF[S.diff] || DIFF.normal,
@@ -2794,6 +2794,9 @@ function saveCheckpoint(persist, force){
       bossIntro: (G.bossIntro && G.bossIntro.key && G.bossIntro.t > 0) ? {
         key:G.bossIntro.key, t:G.bossIntro.t, max:G.bossIntro.max || 0.9
       } : null,
+      /* 击杀慢镜与首领入场顿帧也是战斗状态：刷新/切后台续局时丢掉，
+         会让已经触发的慢镜和停顿直接消失。按剩余秒数接回。 */
+      slowmo: G.slowmo || 0, hitstop: G.hitstop || 0,
       /* 普通怪/精英必须入档：以前只存特殊实体，刷新续局时 waveStart 会重刷本波小怪、
          上一波还没打死的怪也一起消失，等于刷一次页面白清半屏。这里存整只怪的运行态，
          读档按原坐标/血量接回，不再由 waveStart 重造。 */
@@ -3409,6 +3412,8 @@ function resumeRun(){
       };
     }
   }
+  G.slowmo = cpNum(cp.slowmo, 0, 0, 2);
+  G.hitstop = cpNum(cp.hitstop, 0, 0, 1);
   /* 读档保留本波异变：waveStart 的 endModifiers 会整体撤掉异变，撒手会让战力掉回基线、守点/毒圈/猎手消失。这里按存档值重放并重建实体。 */
   var rmods = Array.isArray(cp.mods) ? cp.mods : [];
   if (rmods.length){
