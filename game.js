@@ -12970,8 +12970,9 @@ function frame(ts){
   var dt = Math.min((ts-last)/1000, 0.05);
   last = ts;
   /* 慢动作是战斗时间，不是现实时间：暂停/商店/选卡时继续扣，会把还没播完的
-     击杀慢镜消耗在界面里，继续后直接恢复常速。只在 playing 时推进。 */
-  if (G && G.state === 'playing' && G.slowmo > 0){ dt *= 0.35; G.slowmo -= Math.min(rawDt, 0.1); }
+     击杀慢镜消耗在界面里，继续后直接恢复常速。顿帧期间游戏画面也是静止的，
+     慢镜剩余时间同样不能被这些冻结帧吃掉；只在正常 playing 帧推进。 */
+  if (G && G.state === 'playing' && G.slowmo > 0 && !(G.hitstop > 0)){ dt *= 0.35; G.slowmo -= Math.min(rawDt, 0.1); }
   if (G && rawDt > 0.002){
     var f = 1/rawDt;
     G.fps = G.fps ? (G.fps*0.62 + f*0.38) : f;
