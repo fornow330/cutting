@@ -2789,6 +2789,11 @@ function saveCheckpoint(persist, force){
         t:G.bossWarn.t, key:G.bossWarn.def.key, ang:G.bossWarn.ang, rad:G.bossWarn.rad, k:G.bossWarn.k,
         uid:G.bossWarn.uid || 0
       } : null,
+      /* 首领登场卡只有 0.9 秒：在它显示期间暂停/切后台，不存就会在续局时凭空消失；
+         只存 key 与剩余时间，名字按当前语言重建，避免换语言后留下旧文案。 */
+      bossIntro: (G.bossIntro && G.bossIntro.key && G.bossIntro.t > 0) ? {
+        key:G.bossIntro.key, t:G.bossIntro.t, max:G.bossIntro.max || 0.9
+      } : null,
       /* 普通怪/精英必须入档：以前只存特殊实体，刷新续局时 waveStart 会重刷本波小怪、
          上一波还没打死的怪也一起消失，等于刷一次页面白清半屏。这里存整只怪的运行态，
          读档按原坐标/血量接回，不再由 waveStart 重造。 */
@@ -3389,6 +3394,21 @@ function resumeRun(){
   /* waveStart 不知道存档里本波首领已经打完，会按 bossWaveDone=0 重新挂一次预警；
      如果这里按存档 bossWaveDone===wave 却不清理，续局 3 秒后会白刷一只已领过奖励的首领。 */
   if (G.bossWaveDone === G.wave) G.bossWarn = null;
+  /* 首领登场卡只活 0.9 秒，暂停时会照常显示；读档不恢复就会直接跳过这段提示。
+     key 必须能对上当前 BDEF，名字按当前语言重建，换语言续局也不会闪回旧文案。 */
+  var cpbi = cpObj(cp.bossIntro);
+  if (cpbi && typeof cpbi.key === 'string'){
+    var bidef = null;
+    for (var bdki=0; bdki<BDEF.length; bdki++){ if (BDEF[bdki].key === cpbi.key){ bidef = BDEF[bdki]; break; } }
+    var biT = cpNum(cpbi.t, 0, 0, 10);
+    if (bidef && biT > 0){
+      G.bossIntro = {
+        name: EN_LANG ? (enName('bdef', bidef.key) || bidef.name) : bidef.name,
+        key: bidef.key, t: biT,
+        max: Math.max(biT, cpNum(cpbi.max, 0.9, 0, 10))
+      };
+    }
+  }
   /* 读档保留本波异变：waveStart 的 endModifiers 会整体撤掉异变，撒手会让战力掉回基线、守点/毒圈/猎手消失。这里按存档值重放并重建实体。 */
   var rmods = Array.isArray(cp.mods) ? cp.mods : [];
   if (rmods.length){
