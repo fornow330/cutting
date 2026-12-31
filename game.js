@@ -1730,6 +1730,10 @@ function spawnEnemy(type, atX, atY){
      换波时要能还原，不能让上一波的加速永久烘进存活怪身上 */
   var spdBase = t.spd*(1 + 0.017*(G.wave-1))*(1 + 0.08*Math.max(0,(G.cycle||1)-1))*(G.wave <= 3 ? 0.85 : 1);
   var spdMod = (MODF.swift ? 1.35 : 1)*(G.enrageW === G.wave ? 1.3 : 1)*tenSpeedK();
+  /* 伤害同理：血月/猎杀契约只持续本波，生成时乘进 e.dmg 的同时记下倍率，
+     换波由 stripWaveDamageBuffs 除回去，别让跨波存活的怪永久加伤 */
+  var _con0 = contractOn();
+  var _wdm = (_con0 === 'hunt' ? 1.25 : 1) * (modOn('bloodmoon') ? 1.4 : 1);
   var e = {
     type:type,
     x: atX !== undefined ? atX : p.x + Math.cos(ang)*rad,
@@ -1737,15 +1741,13 @@ function spawnEnemy(type, atX, atY){
     r: t.r,
     hp: t.hp*k*hpMulCached, hpMax: t.hp*k*hpMulCached,
     spd: spdBase*spdMod,
-    dmg: t.dmg*Math.min(4.2, (1 + 0.055*(G.wave-1)) * (wN > 0 ? Math.min(3.2, Math.pow(1.045, wN)) : 1))*(modOn('bloodmoon') ? 1.4 : 1), col: t.col, xp: t.xp, shape: t.shape,
+    dmg: t.dmg*Math.min(4.2, (1 + 0.055*(G.wave-1)) * (wN > 0 ? Math.min(3.2, Math.pow(1.045, wN)) : 1))*_wdm, col: t.col, xp: t.xp, shape: t.shape,
     rot: rnd(0,6.28), tcd:0, shootT: rnd(0.8,2.4),
     hurt:0, dead:false, boss:false, shoot:!!t.shoot, elite:false
   };
   e._baseSpd = spdBase;
   e._spdMod = spdMod;
-  /* 战前契约：只影响本波，风险与收益都落在同一批敌人/掉落上 */
-  var _con0 = contractOn();
-  if (_con0 === 'hunt') e.dmg *= 1.25;
+  e._waveDmgMul = _wdm;
   /* 丰饶的经验 +40% 统一在 addGem 里乘一次；这里再乘会和掉落处叠加成 +96% */
   var hb = (G.half || CFG.world) - 26;
   e.x = clamp(e.x, -hb, hb); e.y = clamp(e.y, -hb, hb);
@@ -1766,6 +1768,26 @@ function stripWaveSpeedBuffs(){
       if (typeof m === 'number' && isFinite(m) && m > 1) e.spd /= m;
     }
     e._spdMod = 1;
+  }
+}
+
+/* 换波同样要撤掉只属于上一波的伤害/首领急速加成：bloodmoon、hunt 契约、bossrage
+   都在生成时直接乘进 e.dmg / e.haste。速度有 _baseSpd 兜底，伤害没有，
+   跨波活下来的坦克/首领就会永久带着 +40% 伤害（bossrage 还多 25% 攻速）。 */
+function stripWaveDamageBuffs(){
+  if (!G || !G.enemies) return;
+  for (var i=0;i<G.enemies.length;i++){
+    var e = G.enemies[i];
+    if (!e || e.dead) continue;
+    var dm = e._waveDmgMul;
+    if (typeof dm === 'number' && isFinite(dm) && dm > 1) e.dmg /= dm;
+    e._waveDmgMul = 1;
+    var hm = e._waveHasteMul;
+    if (typeof hm === 'number' && isFinite(hm) && hm > 0 && hm !== 1){
+      if (typeof e._baseHaste === 'number' && isFinite(e._baseHaste)) e.haste = e._baseHaste;
+      else e.haste = (e.haste || 1) / hm;
+    }
+    e._waveHasteMul = 1;
   }
 }
 
@@ -1856,22 +1878,27 @@ function spawnBossNow(w){
   var b = w.def, p = G.player;
   G.bossWarn = null;
   G.bossThin = Math.max(G.bossThin || 0, 10);
+  var _rage0 = modOn('bossrage');
+  var _wdm = (_rage0 ? 1.25 : 1) * (contractOn() === 'hunt' ? 1.25 : 1);
+  var _whm = _rage0 ? 0.8 : 1;
   var e = {
     type:'boss',
     x: p.x + Math.cos(w.ang)*w.rad,
     y: p.y + Math.sin(w.ang)*w.rad,
     r: b.r, hp: b.hp*w.k, hpMax: b.hp*w.k,
     spd: b.spd*(1 + 0.08*Math.max(0,(G.cycle||1)-1)),
-    dmg: b.dmg * (1 + 0.035*Math.max(0, G.wave-5)), col: b.col, xp:20,
+    dmg: b.dmg * (1 + 0.035*Math.max(0, G.wave-5)) * _wdm, col: b.col, xp:20,
     rot:0, tcd:0, timer:1.2, hurt:0, dead:false,
     boss:true, shoot:true, bossDef:b, dashT:0, dashVX:0, dashVY:0,
     dashWind:0, dashAX:0, dashAY:0,
-    phase:1, haste:1, introT:0.6, uid:((w && w.uid) || (_bossUid = (_bossUid || 0) + 1)),
+    phase:1, haste:_whm, introT:0.6, uid:((w && w.uid) || (_bossUid = (_bossUid || 0) + 1)),
     wpAng:rnd(0,6.28), wpR:b.r*0.38, wpPulse:0
   };
-  if (modOn('bossrage')){ e.dmg *= 1.25; e.haste = (e.haste || 1) * 0.8; }
-  if (contractOn() === 'hunt') e.dmg *= 1.25;
   e._baseSpd = e.spd;
+  /* 把本波倍率记下来，换波由 stripWaveDamageBuffs 还原；_baseHaste 只放阶段成长 */
+  e._waveDmgMul = _wdm;
+  e._waveHasteMul = _whm;
+  e._baseHaste = 1;
   G.enemies.push(e);
   G.boss = e; G.bossDef = b;
   G.shake = 14;
@@ -2196,13 +2223,20 @@ function hitEnemy(e, dmg, big, noSplash){
     var ratio = e.hp / e.hpMax;
     var want = ratio <= 0.15 ? 3 : (ratio <= 0.4 ? 2 : 1);
     if (want > (e.phase || 1) && ratio > 0){
+      var _oldPhase = e.phase || 1;
       e.phase = want;
-      e.haste = Math.pow(0.86, want - 1);
+      /* 一记高伤可能从 1 阶段直接跳进 3 阶段，加速要按跳过的阶段数补足，
+         否则血条已经是第三阶段、移速只吃到一次 +8% */
+      var _step = want - _oldPhase;
+      var _spdK = Math.pow(1.08, _step);
+      e._baseHaste = Math.pow(0.86, want - 1);
+      /* bossrage 的本波急速要叠在阶段急速上，不能把阶段值直接覆盖回去 */
+      e.haste = e._baseHaste * (e._waveHasteMul || 1);
       /* 阶段加速是这只首领的永久状态，换波时 stripWaveSpeedBuffs 会把 spd 拉回 _baseSpd。
          只乘 spd 不乘 _baseSpd，跨波存活的首领就会掉回上一阶段的移速，
          血条已经显示第二阶段、追人却比刚进二阶段更慢。 */
-      if (typeof e._baseSpd === 'number' && isFinite(e._baseSpd)) e._baseSpd *= 1.08;
-      e.spd *= 1.08;
+      if (typeof e._baseSpd === 'number' && isFinite(e._baseSpd)) e._baseSpd *= _spdK;
+      e.spd *= _spdK;
       G.shake = Math.max(G.shake, 16);
       G.slowmo = 1.2;
       burst(e.x, e.y, P.amSoft, 260, 16);
@@ -2546,6 +2580,7 @@ function waveStart(){
   G.wave++;
   /* 换波先还原上一波存活怪的速度，再按新波异变重新刷怪 */
   stripWaveSpeedBuffs();
+  stripWaveDamageBuffs();
   /* 上一波剩不到 3 秒的预警不能带进下一波：否则新波刚开打，旧首领就从玩家背后落地。 */
   if (!G.resuming) G.bossWarn = null;
   /* 满员没挤进来的守关不能直接作废：改挂到当前波，腾出位置后由 waveExtras/updateSpawn 补生成 */
@@ -2783,7 +2818,9 @@ function saveCheckpoint(persist, force){
         dashT:G.boss.dashT, dashVX:G.boss.dashVX, dashVY:G.boss.dashVY,
         dashWind:G.boss.dashWind || 0, dashAX:G.boss.dashAX || 0, dashAY:G.boss.dashAY || 0,
         wpAng:G.boss.wpAng || 0, wpR:G.boss.wpR || 0,
-        baseSpd:G.boss._baseSpd, uid:G.boss.uid || 0
+        baseSpd:G.boss._baseSpd, uid:G.boss.uid || 0,
+        baseHaste:G.boss._baseHaste, waveHasteMul:G.boss._waveHasteMul || 1,
+        waveDmgMul:G.boss._waveDmgMul || 1
       } : null,
       /* 旧首领跨波还活着、新首领已经顶上来时，G.boss 只指向新首领；
          旧首领不单独入档，刷新一次就白消失。这里把其余存活首领一并存下。 */
@@ -2846,7 +2883,7 @@ function saveCheckpoint(persist, force){
       minis: (G.enemies || []).filter(function(e){ return e && e.mini && !e.dead; }).map(function(e){
         return { key:e.bossDef && e.bossDef.key, x:e.x, y:e.y, r:e.r, hp:e.hp, hpMax:e.hpMax,
           spd:e.spd, baseSpd:e._baseSpd, dmg:e.dmg, col:e.col, xp:e.xp, rot:e.rot, tcd:e.tcd, timer:e.timer,
-          hurt:e.hurt, shootT:e.shootT };
+          hurt:e.hurt, shootT:e.shootT, waveDmgMul:e._waveDmgMul || 1 };
       }),
       diff: (G.diff && G.diff.key) || S.diff, char: G.charUsed || S.char, hist: G.hist || [],
       /* 急救护盾召唤的援护分身也入场了：不存的话刷新页面它直接消失，
@@ -3288,6 +3325,7 @@ function resumeRun(){
     cpbounty.spd = cpNum(cpbounty.spd, 40, 0, 1e4);
     cpbounty._baseSpd = cpNum(cpbounty._baseSpd, cpbounty.spd, 0, 1e4);
     cpbounty.dmg = cpNum(cpbounty.dmg, 1, 0, 1e6);
+    cpbounty._waveDmgMul = cpNum(cpbounty._waveDmgMul, 1, 1, 10);
     cpbounty.xp = cpNum(cpbounty.xp, 8, 0, 1e6);
     /* 悬赏本体颜色跟当前皮肤走：存档里存的是存档当时的 EDEF.col，
        换肤后继续上一局会留下旧皮肤色 */
@@ -3333,6 +3371,11 @@ function resumeRun(){
       /* 旧档没有弱点字段：补齐，否则续局的首领永远没有可打击的亮斑 */
       if (!(rbe.wpR > 0)) rbe.wpR = rbe.r * 0.38;
       rbe._baseSpd = cpNum(cpb.baseSpd, rbe.spd, 0, 1000);
+      /* 本波伤害/急速倍率也要接回：否则存档里的首领在换波时剥不掉 bossrage，
+         或者续局后 stage 急速与 bossrage 的叠加关系丢失 */
+      rbe._waveDmgMul = cpNum(cpb.waveDmgMul, 1, 1, 10);
+      rbe._waveHasteMul = cpNum(cpb.waveHasteMul, 1, 0.1, 2);
+      rbe._baseHaste = cpNum(cpb.baseHaste, rbe.haste / rbe._waveHasteMul, 0.1, 10);
       G.enemies.push(rbe); G.boss = rbe; G.bossDef = rbdef;
     }
   }
@@ -3358,11 +3401,14 @@ function resumeRun(){
       xb.hpMax = cpNum(xb.hpMax, xb.hp, 1, 1e12); if (xb.hp > xb.hpMax) xb.hp = xb.hpMax;
       xb.spd = cpNum(xb.spd, xb.bossDef.spd || 40, 0, 1000);
       xb._baseSpd = cpNum(xb._baseSpd, xb.spd, 0, 1000);
+      xb._waveDmgMul = cpNum(xb._waveDmgMul, 1, 1, 10);
+      xb._waveHasteMul = cpNum(xb._waveHasteMul, 1, 0.1, 2);
       xb.dmg = cpNum(xb.dmg, xb.bossDef.dmg || 10, 0, 1000);
       xb.xp = cpNum(xb.xp, 20, 0, 1e6); xb.rot = cpNum(xb.rot, 0, -1e4, 1e4);
       xb.tcd = cpNum(xb.tcd, 0, 0, 100); xb.timer = cpNum(xb.timer, 1.2, 0, 100);
       xb.hurt = cpNum(xb.hurt, 0, 0, 10); xb.phase = cpNum(xb.phase, 1, 1, 3);
       xb.haste = cpNum(xb.haste, 1, 0.1, 10); xb.introT = cpNum(xb.introT, 0, 0, 10);
+      xb._baseHaste = cpNum(xb._baseHaste, xb.haste / xb._waveHasteMul, 0.1, 10);
       xb.dashT = cpNum(xb.dashT, 0, 0, 100); xb.dashVX = cpNum(xb.dashVX, 0, -1e4, 1e4);
       xb.dashVY = cpNum(xb.dashVY, 0, -1e4, 1e4);
       xb.dashWind = cpNum(xb.dashWind, 0, 0, 10); xb.dashAX = cpNum(xb.dashAX, 0, -1, 1); xb.dashAY = cpNum(xb.dashAY, 0, -1, 1);
@@ -3397,6 +3443,7 @@ function resumeRun(){
       shoot:true, bossDef:cmdef
     };
     cmini._baseSpd = cpNum(cm0.baseSpd, cmini.spd, 0, 1000);
+    cmini._waveDmgMul = cpNum(cm0.waveDmgMul, 1, 1, 10);
     G.enemies.push(cmini);
   }
   var cpw = cpw0;
@@ -3589,6 +3636,7 @@ function resumeRun(){
       cmob.spd = cpNum(cmob.spd, 40, 0, 1e4); cmob.dmg = cpNum(cmob.dmg, 1, 0, 1e6);
       cmob._baseSpd = cpNum(cmob._baseSpd, cmob.spd, 0, 1e4);
       cmob._spdMod = cpNum(cmob._spdMod, 1, 1, 10);
+      cmob._waveDmgMul = cpNum(cmob._waveDmgMul, 1, 1, 10);
       cmob.xp = cpNum(cmob.xp, 1, 0, 1e6); cmob.timer = cpNum(cmob.timer, 0, 0, 1e6);
       cmob.tcd = cpNum(cmob.tcd, 0, 0, 1e6); cmob.hurt = cpNum(cmob.hurt, 0, 0, 1e6);
       cmob.rot = cpNum(cmob.rot, 0, -1e6, 1e6);
