@@ -1748,6 +1748,9 @@ function spawnEnemy(type, atX, atY){
   e._baseSpd = spdBase;
   e._spdMod = spdMod;
   e._waveDmgMul = _wdm;
+  /* 血量异变（rush/greed/siege）同样只持续本波：记下 hp 的乘区，
+     换波由 stripWaveHpBuffs 还原并保持当前血量百分比 */
+  e._waveHpMul = hpMulCached;
   /* 丰饶的经验 +40% 统一在 addGem 里乘一次；这里再乘会和掉落处叠加成 +96% */
   var hb = (G.half || CFG.world) - 26;
   e.x = clamp(e.x, -hb, hb); e.y = clamp(e.y, -hb, hb);
@@ -1788,6 +1791,27 @@ function stripWaveDamageBuffs(){
       else e.haste = (e.haste || 1) / hm;
     }
     e._waveHasteMul = 1;
+  }
+}
+
+/* 换波撤掉只属于上一波的血量乘区：rush/greed/siege 在生成时把倍率直接乘进
+   hp/hpMax，跨波活下来的坦克会永久多 60% 血（siege 则永久少 15%）。
+   还原时按当前血量百分比缩放，避免残血怪换波后直接满血。 */
+function stripWaveHpBuffs(){
+  if (!G || !G.enemies) return;
+  for (var i=0;i<G.enemies.length;i++){
+    var e = G.enemies[i];
+    if (!e || e.dead) continue;
+    var m = e._waveHpMul;
+    if (!(typeof m === 'number' && isFinite(m) && m > 0) || m === 1){
+      e._waveHpMul = 1;
+      continue;
+    }
+    if (!(e.hpMax > 0) || !isFinite(e.hpMax)){ e._waveHpMul = 1; continue; }
+    var ratio = Math.max(0, Math.min(1, (isFinite(e.hp) ? e.hp : e.hpMax) / e.hpMax));
+    e.hpMax /= m;
+    e.hp = Math.min(e.hpMax, e.hpMax * ratio);
+    e._waveHpMul = 1;
   }
 }
 
@@ -2581,6 +2605,7 @@ function waveStart(){
   /* 换波先还原上一波存活怪的速度，再按新波异变重新刷怪 */
   stripWaveSpeedBuffs();
   stripWaveDamageBuffs();
+  stripWaveHpBuffs();
   /* 上一波剩不到 3 秒的预警不能带进下一波：否则新波刚开打，旧首领就从玩家背后落地。 */
   if (!G.resuming) G.bossWarn = null;
   /* 满员没挤进来的守关不能直接作废：改挂到当前波，腾出位置后由 waveExtras/updateSpawn 补生成 */
@@ -2883,7 +2908,7 @@ function saveCheckpoint(persist, force){
       minis: (G.enemies || []).filter(function(e){ return e && e.mini && !e.dead; }).map(function(e){
         return { key:e.bossDef && e.bossDef.key, x:e.x, y:e.y, r:e.r, hp:e.hp, hpMax:e.hpMax,
           spd:e.spd, baseSpd:e._baseSpd, dmg:e.dmg, col:e.col, xp:e.xp, rot:e.rot, tcd:e.tcd, timer:e.timer,
-          hurt:e.hurt, shootT:e.shootT, waveDmgMul:e._waveDmgMul || 1 };
+          hurt:e.hurt, shootT:e.shootT, waveDmgMul:e._waveDmgMul || 1, waveHpMul:e._waveHpMul || 1 };
       }),
       diff: (G.diff && G.diff.key) || S.diff, char: G.charUsed || S.char, hist: G.hist || [],
       /* 急救护盾召唤的援护分身也入场了：不存的话刷新页面它直接消失，
@@ -3326,6 +3351,7 @@ function resumeRun(){
     cpbounty._baseSpd = cpNum(cpbounty._baseSpd, cpbounty.spd, 0, 1e4);
     cpbounty.dmg = cpNum(cpbounty.dmg, 1, 0, 1e6);
     cpbounty._waveDmgMul = cpNum(cpbounty._waveDmgMul, 1, 1, 10);
+    cpbounty._waveHpMul = cpNum(cpbounty._waveHpMul, 1, 0.1, 10);
     cpbounty.xp = cpNum(cpbounty.xp, 8, 0, 1e6);
     /* 悬赏本体颜色跟当前皮肤走：存档里存的是存档当时的 EDEF.col，
        换肤后继续上一局会留下旧皮肤色 */
@@ -3444,6 +3470,7 @@ function resumeRun(){
     };
     cmini._baseSpd = cpNum(cm0.baseSpd, cmini.spd, 0, 1000);
     cmini._waveDmgMul = cpNum(cm0.waveDmgMul, 1, 1, 10);
+    cmini._waveHpMul = cpNum(cm0.waveHpMul, 1, 0.1, 10);
     G.enemies.push(cmini);
   }
   var cpw = cpw0;
@@ -3637,6 +3664,7 @@ function resumeRun(){
       cmob._baseSpd = cpNum(cmob._baseSpd, cmob.spd, 0, 1e4);
       cmob._spdMod = cpNum(cmob._spdMod, 1, 1, 10);
       cmob._waveDmgMul = cpNum(cmob._waveDmgMul, 1, 1, 10);
+      cmob._waveHpMul = cpNum(cmob._waveHpMul, 1, 0.1, 10);
       cmob.xp = cpNum(cmob.xp, 1, 0, 1e6); cmob.timer = cpNum(cmob.timer, 0, 0, 1e6);
       cmob.tcd = cpNum(cmob.tcd, 0, 0, 1e6); cmob.hurt = cpNum(cmob.hurt, 0, 0, 1e6);
       cmob.rot = cpNum(cmob.rot, 0, -1e6, 1e6);
