@@ -3080,6 +3080,9 @@ function resumeRun(){
     }
     var numF = function(k, d){ if (typeof pp[k] !== 'number' || !isFinite(pp[k])) pp[k] = d; };
     numF('hpMax', 100); numF('hp', pp.hpMax); numF('exp', 0); numF('expNext', 8); numF('level', 1);
+    /* 经验不能是负数：旧档/手改档写出 -N 后经验条会画成反向矩形，
+       之后每颗晶体都要先填平负数才升级，读起来像"经验被吞了"。 */
+    pp.exp = Math.max(0, pp.exp);
     /* 坐标缺失/NaN 会把相机、敌人网格的索引算成 NaN（bin 里 bins[NaN].push 直接抛异常整局卡死） */
     numF('x', 0); numF('y', 0);
     numF('rate', 1.6); numF('dmg', 12); numF('spd', 190); numF('rng', 420);
@@ -3119,7 +3122,12 @@ function resumeRun(){
     }
     /* 旧续局点可能把阈值写成 8/10/14：首级旧档统一提到 32，其它等级最低 14，避免倒挂。
        满级是唯一例外：120 级阈值必须是 1，不能被 14 的保底重新抬高。 */
-    if (pp.level >= LEVEL_CAP) pp.expNext = 1;
+    if (pp.level >= LEVEL_CAP){
+      /* 满级经验已经不会再涨：旧档/手改档留下的正经验不能被续局带回去，
+         否则经验条/跳过选卡/下一颗晶体的折算都会读到一个不存在的"半满"状态。 */
+      pp.exp = 0;
+      pp.expNext = 1;
+    }
     else if (pp.level === 1 && pp.expNext < 32) pp.expNext = 32;
     else if (pp.expNext < 14) pp.expNext = 14;
     if (!(pp.hpMax > 0)) pp.hpMax = 100;
@@ -3164,7 +3172,7 @@ function resumeRun(){
     };
     if (G.guard.hp > G.guard.hpMax) G.guard.hp = G.guard.hpMax;
   }
-  if (G.player.level > LEVEL_CAP){ G.player.level = LEVEL_CAP; G.player.exp = 0; G.player.expNext = 1; }
+  if (G.player.level >= LEVEL_CAP){ G.player.level = LEVEL_CAP; G.player.exp = 0; G.player.expNext = 1; }
   /* 这四个是"id → 次数/标记"的字典，被写坏成数组或字符串时直接当对象用会在严格模式下抛 TypeError */
   G.stacks = cpObj(cp.stacks) || {}; G.evoDone = cpObj(cp.evoDone) || {};
   G.school = cpObj(cp.school) || {}; G.schoolDone = cpObj(cp.schoolDone) || {};
