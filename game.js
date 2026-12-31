@@ -11165,6 +11165,9 @@ function reviveRun(){
      复活是重新进场，不是继续挨上一轮的子弹，这里把在途伤害一起清掉。 */
   G.ebullets = [];
   G.meteors = [];
+  /* 分裂队列是已经击杀但还没落地的普通怪：复活只清场上怪，不清队列的话，
+     刚复活的 3 秒无敌里会从脚边补出两只分裂虫，等于“清空身边普通怪”没清干净 */
+  G.splitQ = [];
 
   for (var i=G.enemies.length-1;i>=0;i--){
     var e = G.enemies[i];
