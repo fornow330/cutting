@@ -2814,7 +2814,11 @@ function saveCheckpoint(persist, force){
       gems: (G.gems || []).slice(0, 240).map(function(g){
         return {x:g.x, y:g.y, v:g.v, pull:!!g.pull, age:g.age || 0};
       }),
-      pickups: (G.pickups || []).slice(0, 22).map(function(pk){
+      pickups: (G.pickups || []).filter(function(pk){
+        /* 满级后磁铁没有作用，不能在选卡/暂停落档时继续写进 checkpoint；
+           否则续局还要靠等级兜底清理一次。这里直接在源头过滤，存档更干净。 */
+        return !(pk && pk.type === 'magnet' && G.player && G.player.level >= LEVEL_CAP);
+      }).slice(0, 22).map(function(pk){
         return {type:pk.type, x:pk.x, y:pk.y, t:pk.t || 0};
       }),
       /* 敌方弹幕/陨石预警/分裂延迟队列：刷新时全部清掉等于免费躲一次伤害，
@@ -3113,8 +3117,10 @@ function resumeRun(){
     if (!(pp.expNext > 0)){
       pp.expNext = pp.level === 1 ? 32 : Math.min(1e12, Math.round(8 * Math.pow(1.19, pp.level - 1)));
     }
-    /* 旧续局点可能把阈值写成 8/10/14：首级旧档统一提到 32，其它等级最低 14，避免倒挂 */
-    if (pp.level === 1 && pp.expNext < 32) pp.expNext = 32;
+    /* 旧续局点可能把阈值写成 8/10/14：首级旧档统一提到 32，其它等级最低 14，避免倒挂。
+       满级是唯一例外：120 级阈值必须是 1，不能被 14 的保底重新抬高。 */
+    if (pp.level >= LEVEL_CAP) pp.expNext = 1;
+    else if (pp.level === 1 && pp.expNext < 32) pp.expNext = 32;
     else if (pp.expNext < 14) pp.expNext = 14;
     if (!(pp.hpMax > 0)) pp.hpMax = 100;
     if (!(pp.rate > 0)) pp.rate = 1.6;
@@ -4924,8 +4930,9 @@ function addExp(v){
     return;
   }
   if (p.level >= LEVEL_CAP){
-    /* 满级后晶体还在源源不断掉，留着只会被吞掉：按 0.2 折成金币，让后期仍有收益 */
-    p.level = LEVEL_CAP; p.exp = 0;
+    /* 满级后经验阈值必须是 1：旧档/坏档可能在 120 级留下更大的阈值，
+       经验条和“是否还能升级”的判定会一直处于半满状态。 */
+    p.level = LEVEL_CAP; p.exp = 0; p.expNext = 1;
     if (v > 0){ coinAdd(Math.round(v * 2) / 10); G.expOver = (G.expOver || 0) + v; }
     if (!G.maxTip){ G.maxTip = true; toast(EN_LANG ? 'Max level: XP converts to Gold, magnets stop dropping' : '已满级：经验自动折成金币，磁铁不再掉落'); }
     purgeMagnetPickups();
