@@ -3738,6 +3738,22 @@ function resumeRun(){
         }
       }
     }
+    /* 旧档/坏档快照可能只留下 1–2 张有效卡（另一张已满层、已进化或回血卡在当前
+       血量下失效）。只恢复剩下的卡会让三选一变成“一选一”甚至“二选二”，
+       玩家少拿强化；这里保持原卡顺序，再用当前卡池补满 3 张，且按 id 去重。 */
+    if (_restoredPicks.length && _restoredPicks.length < 3){
+      var _fillNames = [];
+      for (var _fn=0; _fn<_restoredPicks.length; _fn++) _fillNames.push(_restoredPicks[_fn].def.name);
+      var _fill = buildPicks(_fillNames);
+      if (!_fill.length && S.set && S.set.lockUpg) _fill = buildPicks(_fillNames, true);
+      for (var _fi=0; _fi<_fill.length && _restoredPicks.length<3; _fi++){
+        var _fid = _fill[_fi].def.id, _fdup = false;
+        for (var _fj=0; _fj<_restoredPicks.length; _fj++){
+          if (_restoredPicks[_fj].def.id === _fid){ _fdup = true; break; }
+        }
+        if (!_fdup) _restoredPicks.push(_fill[_fi]);
+      }
+    }
     if (_restoredPicks.length){
       G.state = 'levelup';
       JOY.active = false; JOY.dx = 0; JOY.dy = 0;
