@@ -3900,7 +3900,10 @@ function spawnBounty(){
   e.elite = true;
   e.bounty = true;
   e.hp *= 4.5; e.hpMax *= 4.5;   /* 悬赏要比同波精英硬得多，不能一枪就没了 */
+  /* 悬赏的 +12% 速度是这只精英的永久特征，换波时 stripWaveSpeedBuffs 会把 spd
+     拉回 _baseSpd。只乘当前 spd 不乘基准，跨波活下来的悬赏会悄悄掉回普通坦克速度。 */
   e.spd *= 1.12;
+  if (typeof e._baseSpd === 'number' && isFinite(e._baseSpd)) e._baseSpd *= 1.12;
   G.bountyRef = e;
   if (G.wave === 3) hint(EN_LANG ? 'Bounty elite spotted: kill it for extra gold and Cores'
                                   : '悬赏精英出现了：击杀它额外拿金币与星核', 4200);
