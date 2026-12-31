@@ -11190,6 +11190,13 @@ function reviveRun(){
     _rvE.x = p.x + Math.cos(_rvA) * 700;
     _rvE.y = p.y + Math.sin(_rvA) * 700;
   }
+  /* 猎手不可击杀，也不会被复活时的近身清怪带走：它若正好贴在死亡点，
+     复活后 3 秒无敌一结束就会被继续贴脸。和首领一样先退到 700 外，重新拉开追逐距离。 */
+  if (G.hunter){
+    var _hvA = Math.atan2(G.hunter.y - p.y, G.hunter.x - p.x);
+    G.hunter.x = p.x + Math.cos(_hvA) * 700;
+    G.hunter.y = p.y + Math.sin(_hvA) * 700;
+  }
   G.state = 'playing';
   /* gameOver 里已经 releaseAwake；复活后必须重新申请，否则移动端会在续战中熄屏。 */
   try{ keepAwake(); }catch(e){}
