@@ -1549,15 +1549,17 @@ function newGame(){
   if (wz.pb) p.pbs *= wz.pb;
 
   var dust = [];
+  /* 尘埃/装饰是纯视觉，必须用 vrnd 而不是 rnd：每日挑战的 rnd 是固定种子，
+     这里若消耗种子，将来调整尘埃数量或画质就会把整局刷怪序列一起改掉，破坏每日公平性 */
   for (var d0=0;d0<70;d0++){
-    dust.push({x:rnd(-CFG.world,CFG.world), y:rnd(-CFG.world,CFG.world), r:rnd(0.8,2.2), a:rnd(0,6.28)});
+    dust.push({x:vrnd(-CFG.world,CFG.world), y:vrnd(-CFG.world,CFG.world), r:vrnd(0.8,2.2), a:vrnd(0,6.28)});
   }
   var deco = [];
   for (var i=0;i<32;i++){
     deco.push({
-      x: rnd(-CFG.world*0.92, CFG.world*0.92),
-      y: rnd(-CFG.world*0.92, CFG.world*0.92),
-      r: rnd(16,48), rot: rnd(0,6.28), n: 3 + Math.floor(Math.random()*3)
+      x: vrnd(-CFG.world*0.92, CFG.world*0.92),
+      y: vrnd(-CFG.world*0.92, CFG.world*0.92),
+      r: vrnd(16,48), rot: vrnd(0,6.28), n: 3 + Math.floor(vrnd(0,3))
     });
   }
 
