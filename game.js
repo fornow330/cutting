@@ -2198,6 +2198,10 @@ function hitEnemy(e, dmg, big, noSplash){
     if (want > (e.phase || 1) && ratio > 0){
       e.phase = want;
       e.haste = Math.pow(0.86, want - 1);
+      /* 阶段加速是这只首领的永久状态，换波时 stripWaveSpeedBuffs 会把 spd 拉回 _baseSpd。
+         只乘 spd 不乘 _baseSpd，跨波存活的首领就会掉回上一阶段的移速，
+         血条已经显示第二阶段、追人却比刚进二阶段更慢。 */
+      if (typeof e._baseSpd === 'number' && isFinite(e._baseSpd)) e._baseSpd *= 1.08;
       e.spd *= 1.08;
       G.shake = Math.max(G.shake, 16);
       G.slowmo = 1.2;
