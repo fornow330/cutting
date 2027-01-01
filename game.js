@@ -424,7 +424,7 @@ var UPG = [
   {id:'heal',   name:'战场急救', desc:'立即回复 45% 生命',              max:0, apply:function(p){p.hp=Math.min(p.hpMax,p.hp+p.hpMax*0.45);}},
   /* 稀有卡：第 8 波后、12 级后才进池，用代价换更高的上限 */
   {id:'over',   name:'过载核心', desc:'伤害 +30%、射速 +18%，代价是生命上限 -12%', max:2, rare:true,
-   apply:function(p){p.dmgAdd+=0.30;p.rate*=1.18;p.hpMax=Math.max(40,Math.round(p.hpMax*0.88));p.hp=Math.min(p.hp,p.hpMax);}},
+   apply:function(p){p.dmgAdd+=0.30;p.rate*=1.18;mulRunMaxHp(p,0.88);}},
   {id:'wing',   name:'双翼齐射', desc:'每次射击 +2 发弹丸，射速 -15%', max:2, rare:true,
    apply:function(p){p.shots+=2;p.rate*=0.85;}},
   {id:'vein',   name:'星核矿脉', desc:'本局星核结算收益 +35%（可叠加）', max:2, rare:true,
@@ -4168,6 +4168,26 @@ function pickModifiers(){
     applyModifier(m);
     n--;
   }
+}
+
+/* 永久性的生命上限乘区（过载核心）在“血债”期间会被 0.8 临时缩小：
+   血债结算用的是加法 hpLoss，若只乘 hpMax 而不缩放 hpLoss，换波归还时会把
+   被 -12% 削掉的那部分又按血债前的基数补回来。这里按实际乘上的比例同步缩放。 */
+function mulRunMaxHp(p, k){
+  if (!p || !(p.hpMax > 0) || !(k > 0)) return;
+  var old = p.hpMax;
+  p.hpMax = Math.max(40, p.hpMax * k);
+  var applied = p.hpMax / old;
+  if (G && G.mods){
+    for (var i=0;i<G.mods.length;i++){
+      var m = G.mods[i];
+      if (m && m.id === 'pact' && m.st &&
+          typeof m.st.hpLoss === 'number' && isFinite(m.st.hpLoss)){
+        m.st.hpLoss *= applied;
+      }
+    }
+  }
+  p.hp = Math.min(p.hp, p.hpMax);
 }
 
 function applyModifier(m){
