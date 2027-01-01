@@ -4482,6 +4482,9 @@ function spawnTwinBosses(withBoss){
   /* 双生小首领也要吃周目倍率：原来只有大首领按周目加血，周目规则写的“怪速+8%/血量+12%”对它们不生效 */
   var cycHP = 1 + 0.12*Math.max(0, (G.cycle||1)-1);
   var cycSPD = 1 + 0.08*Math.max(0, (G.cycle||1)-1);
+  /* 双生小首领是直接构造的实体，不走 spawnEnemy：血月/猎杀契约的伤害倍率
+     必须在这里补上并记录，否则“敌人伤害 +40%”对它们完全失效，换波也无从还原。 */
+  var _wdm = (contractOn() === 'hunt' ? 1.25 : 1) * (modOn('bloodmoon') ? 1.4 : 1);
     /* 首领波叠双生只在普通/困难保持原系数，噩梦、地狱再各削一档 */
     if (withBoss){
       var dk2 = (G.diff && G.diff.key === 'inferno') ? 0.7 : ((G.diff && G.diff.key === 'nightmare') ? 0.82 : 1);
@@ -4494,13 +4497,14 @@ function spawnTwinBosses(withBoss){
     var e = {
       type:'elite', x:p.x+Math.cos(ang)*rad, y:p.y+Math.sin(ang)*rad, r:b.r*0.8,
       hp:b.hp*hpK*G.diff.hpMul*cycHP, hpMax:b.hp*hpK*G.diff.hpMul*cycHP,
-      spd:b.spd*1.1*cycSPD, dmg:b.dmg*dmgK, col:b.col, xp:14,
+      spd:b.spd*1.1*cycSPD, dmg:b.dmg*dmgK*_wdm, col:b.col, xp:14,
       /* shoot:true 但没给 shootT，updateEnemies 里 e.shootT -= dt 得到 NaN，
          两只双生小首领整局都不会开火。给一个首轮延迟。 */
       rot:0, tcd:0, timer:1.6, hurt:0, dead:false, shootT:rnd(0.8,2.4),
       boss:false, elite:true, mini:true, shoot:true, bossDef:b
     };
     e._baseSpd = e.spd;
+    e._waveDmgMul = _wdm;
     G.enemies.push(e);
   }
 }
