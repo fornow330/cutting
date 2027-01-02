@@ -5301,8 +5301,12 @@ function spawnGate(){
   if (!e){ G.gatePending = G.wave; return; }
   G.gatePending = 0;
   e.gate = true; e.r = 34;
-  e.hpMax = 900 * (1 + 0.34*Math.max(0, G.wave-10)) * 1.9 * Math.sqrt(G.diff.hpMul);
+  /* 守关重甲也是敌人：血量异变必须和同波普通怪一致。这里自定义了血量公式，
+     不能把 spawnEnemy 已经乘好的 HP 丢掉，否则 _waveHpMul 记录了倍率、实际血量却没变。 */
+  var _ghm = modHpMul();
+  e.hpMax = 900 * (1 + 0.34*Math.max(0, G.wave-10)) * 1.9 * Math.sqrt(G.diff.hpMul) * _ghm;
   e.hp = e.hpMax;
+  e._waveHpMul = _ghm;
   e.spd *= 0.62; e._baseSpd = (typeof e._baseSpd === 'number' ? e._baseSpd*0.62 : e.spd); e.dmg *= 1.35;
   G.gate = {e:e, t:50, max:50};
   toast(EN_LANG ? 'Gate guard appeared · kill it within 50s or the horde enrages'
