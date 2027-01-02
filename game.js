@@ -1903,7 +1903,8 @@ function spawnBossNow(w){
   G.bossWarn = null;
   G.bossThin = Math.max(G.bossThin || 0, 10);
   var _rage0 = modOn('bossrage');
-  var _wdm = (_rage0 ? 1.25 : 1) * (contractOn() === 'hunt' ? 1.25 : 1);
+  /* 血月是“敌人伤害 +40%”，首领也是敌人；漏掉它会让血月波的首领伤害完全不变。 */
+  var _wdm = (_rage0 ? 1.25 : 1) * (contractOn() === 'hunt' ? 1.25 : 1) * (modOn('bloodmoon') ? 1.4 : 1);
   var _whm = _rage0 ? 0.8 : 1;
   var e = {
     type:'boss',
