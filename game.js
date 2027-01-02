@@ -1906,12 +1906,17 @@ function spawnBossNow(w){
   /* 血月是“敌人伤害 +40%”，首领也是敌人；漏掉它会让血月波的首领伤害完全不变。 */
   var _wdm = (_rage0 ? 1.25 : 1) * (contractOn() === 'hunt' ? 1.25 : 1) * (modOn('bloodmoon') ? 1.4 : 1);
   var _whm = _rage0 ? 0.8 : 1;
+  /* 主首领同样是敌人：铁壁/贪欲/围城的血量、迅捷潮的速度都要吃。
+     双生小首领和普通精英已经按敌人处理，主首领漏掉会让同一个异变对同一场战斗里的不同首领效果不一致。 */
+  var _bhpm = modHpMul();
+  var _bwsm = MODF.swift ? 1.35 : 1;
+  var _bspd0 = b.spd*(1 + 0.08*Math.max(0,(G.cycle||1)-1));
   var e = {
     type:'boss',
     x: p.x + Math.cos(w.ang)*w.rad,
     y: p.y + Math.sin(w.ang)*w.rad,
-    r: b.r, hp: b.hp*w.k, hpMax: b.hp*w.k,
-    spd: b.spd*(1 + 0.08*Math.max(0,(G.cycle||1)-1)),
+    r: b.r, hp: b.hp*w.k*_bhpm, hpMax: b.hp*w.k*_bhpm,
+    spd: _bspd0*_bwsm,
     dmg: b.dmg * (1 + 0.035*Math.max(0, G.wave-5)) * _wdm, col: b.col, xp:20,
     rot:0, tcd:0, timer:1.2, hurt:0, dead:false,
     boss:true, shoot:true, bossDef:b, dashT:0, dashVX:0, dashVY:0,
@@ -1919,9 +1924,12 @@ function spawnBossNow(w){
     phase:1, haste:_whm, introT:0.6, uid:((w && w.uid) || (_bossUid = (_bossUid || 0) + 1)),
     wpAng:rnd(0,6.28), wpR:b.r*0.38, wpPulse:0
   };
-  e._baseSpd = e.spd;
-  /* 把本波倍率记下来，换波由 stripWaveDamageBuffs 还原；_baseHaste 只放阶段成长 */
+  e._baseSpd = _bspd0;
+  e._spdMod = _bwsm;
+  /* 把本波倍率记下来，换波由 stripWaveDamageBuffs / stripWaveHpBuffs / stripWaveSpeedBuffs 还原；
+     _baseHaste/_baseSpd 只放阶段成长，不把异变烘成永久属性。 */
   e._waveDmgMul = _wdm;
+  e._waveHpMul = _bhpm;
   e._waveHasteMul = _whm;
   e._baseHaste = 1;
   G.enemies.push(e);
@@ -2846,7 +2854,7 @@ function saveCheckpoint(persist, force){
         wpAng:G.boss.wpAng || 0, wpR:G.boss.wpR || 0,
         baseSpd:G.boss._baseSpd, uid:G.boss.uid || 0,
         baseHaste:G.boss._baseHaste, waveHasteMul:G.boss._waveHasteMul || 1,
-        waveDmgMul:G.boss._waveDmgMul || 1
+        waveDmgMul:G.boss._waveDmgMul || 1, waveHpMul:G.boss._waveHpMul || 1
       } : null,
       /* 旧首领跨波还活着、新首领已经顶上来时，G.boss 只指向新首领；
          旧首领不单独入档，刷新一次就白消失。这里把其余存活首领一并存下。 */
@@ -3401,6 +3409,7 @@ function resumeRun(){
       /* 本波伤害/急速倍率也要接回：否则存档里的首领在换波时剥不掉 bossrage，
          或者续局后 stage 急速与 bossrage 的叠加关系丢失 */
       rbe._waveDmgMul = cpNum(cpb.waveDmgMul, 1, 1, 10);
+      rbe._waveHpMul = cpNum(cpb.waveHpMul, 1, 0.1, 10);
       rbe._waveHasteMul = cpNum(cpb.waveHasteMul, 1, 0.1, 2);
       rbe._baseHaste = cpNum(cpb.baseHaste, rbe.haste / rbe._waveHasteMul, 0.1, 10);
       G.enemies.push(rbe); G.boss = rbe; G.bossDef = rbdef;
@@ -3428,7 +3437,9 @@ function resumeRun(){
       xb.hpMax = cpNum(xb.hpMax, xb.hp, 1, 1e12); if (xb.hp > xb.hpMax) xb.hp = xb.hpMax;
       xb.spd = cpNum(xb.spd, xb.bossDef.spd || 40, 0, 1000);
       xb._baseSpd = cpNum(xb._baseSpd, xb.spd, 0, 1000);
+      xb._spdMod = cpNum(xb._spdMod, 1, 0.1, 10);
       xb._waveDmgMul = cpNum(xb._waveDmgMul, 1, 1, 10);
+      xb._waveHpMul = cpNum(xb._waveHpMul, 1, 0.1, 10);
       xb._waveHasteMul = cpNum(xb._waveHasteMul, 1, 0.1, 2);
       xb.dmg = cpNum(xb.dmg, xb.bossDef.dmg || 10, 0, 1000);
       xb.xp = cpNum(xb.xp, 20, 0, 1e6); xb.rot = cpNum(xb.rot, 0, -1e4, 1e4);
